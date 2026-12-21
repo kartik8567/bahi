@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bahi · Admin</title>
+<style>
+  :root { --ink:#16201b; --muted:#5d6b64; --line:#e3e8e5; --bg:#f5f7f6; --card:#fff; --accent:#0f6b4f; --accent-soft:#e3f3ec; --bad:#b3261e; --warn:#a15c00; --good:#0f6b4f; }
+  * { box-sizing: border-box }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); background:var(--bg) }
+  header { display:flex; align-items:center; gap:12px; padding:14px 24px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5 }
+  header b { font-size:17px } header .sp { flex:1 }
+  .logo { width:32px; height:32px; border-radius:8px; background:var(--accent); color:#fff; display:grid; place-items:center; font-weight:700; font-size:18px }
+  main { max-width:1200px; margin:0 auto; padding:20px 24px 60px }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:18px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px }
+  .card .k { color:var(--muted); font-size:12px } .card .v { font-size:24px; font-weight:650; margin-top:2px } .card .s { color:var(--muted); font-size:12px }
+  .bar { display:flex; gap:10px; align-items:center; margin:6px 0 12px; flex-wrap:wrap }
+  input, select, button { font:inherit } input, select { padding:8px 10px; border:1px solid #cfd8d3; border-radius:8px; background:#fff; color:var(--ink) }
+  button { padding:8px 13px; border:1px solid #cfd8d3; border-radius:8px; background:#fff; cursor:pointer; color:var(--ink) }
+  button:hover { background:#f0f4f2 } button.primary { background:var(--accent); border-color:var(--accent); color:#fff } button.primary:hover { background:#0c5a42 }
+  button.sm { padding:4px 9px; font-size:12px } button.danger { color:var(--bad) }
+  table { width:100%; border-collapse:collapse } th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; padding:9px 10px; border-bottom:1px solid var(--line); background:#fafbfa; white-space:nowrap }
+  td { padding:10px; border-bottom:1px solid var(--line); vertical-align:middle } tr:last-child td { border-bottom:0 }
+  .tablewrap { overflow-x:auto; padding:0 }
+  .pill { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12px; font-weight:600; background:#eef1ef; color:var(--muted) }
+  .pill.active { background:var(--accent-soft); color:var(--good) } .pill.trial { background:#e6eefb; color:#25508f }
+  .pill.grace { background:#fff1d6; color:var(--warn) } .pill.expired, .pill.suspended { background:#fde6e4; color:var(--bad) }
+  .muted { color:var(--muted) } .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px } .r { text-align:right }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end }
+  dialog { border:0; border-radius:14px; padding:22px; width:min(480px,92vw); box-shadow:0 20px 60px rgba(0,0,0,.25) } dialog::backdrop { background:rgba(10,20,15,.45) }
+  dialog h3 { margin:0 0 12px } label { display:block; font-size:12px; color:var(--muted); margin:10px 0 3px } dialog input, dialog select { width:100% }
+  .foot { display:flex; gap:8px; justify-content:flex-end; margin-top:16px }
+  .secret { background:#f4f8f6; border:1px dashed #9db8ac; border-radius:8px; padding:10px 12px; word-break:break-all; margin:8px 0 }
+  #login { max-width:380px; margin:90px auto; text-align:center } #login input { width:100%; margin:12px 0 }
+  .err { color:var(--bad); min-height:20px } h2 { font-size:15px; margin:26px 0 8px }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#16201b; color:#fff; padding:10px 16px; border-radius:10px; z-index:20 }
+  .empty { padding:30px; text-align:center; color:var(--muted) }
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <div class="logo" style="margin:0 auto 12px">ब</div>
+  <h2 style="margin:0;font-size:20px">Bahi admin</h2>
+  <p class="muted">Customers, plans and payments.</p>
+  <input id="key" type="password" placeholder="Admin key" autocomplete="off">
+  <button class="primary" id="go" style="width:100%">Sign in</button>
+  <div class="err" id="err"></div>
+</div>
+<div id="app" hidden>
+  <header><div class="logo">ब</div><b>Bahi admin</b><span class="sp"></span><span class="muted" id="hook"></span><button id="out">Sign out</button></header>
+  <main>
+    <div class="cards" id="cards"></div>
+    <div class="bar">
+      <input id="search" placeholder="Search customers…" style="min-width:240px">
+      <select id="filter"><option value="">All</option><option value="trial">On trial</option><option value="active">Paying</option><option value="soon">Ending in 7 days</option><option value="lapsed">Lapsed</option></select>
+      <span style="flex:1"></span>
+      <button class="primary" id="add">+ New customer</button>
+    </div>
+    <div class="card tablewrap"><table><thead><tr><th>Customer</th><th>Plan</th><th>Status</th><th>Valid until</th><th>Last used</th><th class="r">Records</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+    <h2>Payments</h2>
+    <div class="card tablewrap"><table><thead><tr><th>When</th><th>Customer</th><th>Plan</th><th class="r">Months</th><th class="r">Amount</th><th>Source</th></tr></thead><tbody id="pays"></tbody></table></div>
+    <p class="muted" id="notes"></p>
+  </main>
+</div>
+<dialog id="dlg"></dialog>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+let KEY = sessionStorage.getItem('bahi-admin') || '', DATA = null
+const inr = n => '₹' + Math.round(n).toLocaleString('en-IN')
+const fmt = t => t >= 4102444800000 ? 'No end date' : new Date(t).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+const ago = t => { if (!t) return 'never'; const m = (Date.now() - t) / 60000; return m < 2 ? 'just now' : m < 90 ? Math.round(m) + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago' }
+// build DOM with text nodes only, so a shop called "<img onerror=…>" can never run code here
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v) }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)))
+  return e
+}
+async function api(path, body) {
+  const r = await fetch('/api/admin/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-admin-key': KEY, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  const j = await r.json().catch(() => ({}))
+  if (r.status === 401) { sessionStorage.removeItem('bahi-admin'); show(false); throw new Error('Wrong admin key') }
+  if (!r.ok) throw new Error(j.error || r.statusText)
+  return j
+}
+function toast(t) { const e = h('div', { class: 'toast' }, t); document.body.append(e); setTimeout(() => e.remove(), 2600) }
+function show(on) { $('login').hidden = on; $('app').hidden = !on }
+async function load() {
+  DATA = await api('shops'); show(true); render()
+}
+function render() {
+  const { shops, summary: s, plans, payments } = DATA
+  $('cards').replaceChildren(
+    ...[['Customers', s.total, ''], ['On free trial', s.trial, 'not paying yet'], ['Paying', s.paying, 'active subscriptions'], ['Monthly revenue', inr(s.mrr), 'from current plans'],
+      ['Collected this month', inr(s.collectedThisMonth), 'payments recorded'], ['Ending in 7 days', s.expiringSoon, 'call these'], ['Lapsed', s.lapsed, 'locked until they pay']]
+      .map(([k, v, sub]) => h('div', { class: 'card' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, sub))))
+  const q = $('search').value.toLowerCase(), f = $('filter').value
+  const list = shops.filter(x => (!q || (x.name + ' ' + x.phone + ' ' + x.id).toLowerCase().includes(q)) &&
+    (!f || (f === 'trial' && x.status === 'trial') || (f === 'active' && x.status === 'active' && x.plan !== 'trial') || (f === 'soon' && !x.locked && x.daysLeft <= 7 && x.validUntil < 4102444800000) || (f === 'lapsed' && x.locked)))
+  $('rows').replaceChildren(...(list.length ? list.map(x => h('tr', {},
+    h('td', {}, h('b', {}, x.name), h('div', { class: 'muted mono' }, x.id + (x.phone ? ' · ' + x.phone : ''))),
+    h('td', {}, x.planLabel),
+    h('td', {}, h('span', { class: 'pill ' + x.status }, x.status === 'trial' ? `Trial · ${Math.max(x.daysLeft, 0)}d left` : x.status === 'grace' ? 'Grace period' : x.status === 'active' ? 'Active' : x.status === 'suspended' ? 'Suspended' : 'Expired')),
+    h('td', {}, fmt(x.validUntil), x.validUntil < 4102444800000 && x.daysLeft >= 0 ? h('div', { class: 'muted' }, x.daysLeft + ' days') : ''),
+    h('td', { class: 'muted' }, ago(x.lastSync)),
+    h('td', { class: 'r' }, x.records.toLocaleString('en-IN')),
+    h('td', {}, h('div', { class: 'actions' },
+      h('button', { class: 'sm primary', onclick: () => payDialog(x) }, 'Record payment'),
+      h('button', { class: 'sm', onclick: () => editDialog(x) }, 'Edit'),
+      h('button', { class: 'sm', onclick: () => resetKey(x) }, 'New key'),
+      h('button', { class: 'sm ' + (x.status === 'suspended' ? '' : 'danger'), onclick: () => suspend(x) }, x.status === 'suspended' ? 'Reactivate' : 'Suspend'))),
+  )) : [h('tr', {}, h('td', { colspan: 7, class: 'empty' }, shops.length ? 'No customers match.' : 'No customers yet. They appear here when someone starts the app, or add one yourself.'))]))
+  const name = Object.fromEntries(shops.map(x => [x.id, x.name]))
+  $('pays').replaceChildren(...(payments.length ? payments.map(p => h('tr', {}, h('td', {}, new Date(p.at).toLocaleString('en-IN')), h('td', {}, name[p.shop_id] || p.shop_id), h('td', {}, plans[p.plan]?.label || p.plan), h('td', { class: 'r' }, p.months), h('td', { class: 'r' }, inr(p.amount)), h('td', {}, p.source)))
+    : [h('tr', {}, h('td', { colspan: 6, class: 'empty' }, 'No payments yet.'))]))
+  $('notes').textContent = (DATA.webhook ? 'Razorpay payments extend customers automatically.' : 'Razorpay auto-renew is off (set RAZORPAY_WEBHOOK_SECRET on the server). Record payments by hand.') + (DATA.payUrl ? '' : ' Renewal link is not set (PAY_URL), so customers are told to contact you.')
+}
+function dialog(title, body, foot) { const d = $('dlg'); d.replaceChildren(h('h3', {}, title), ...body, h('div', { class: 'foot' }, ...foot)); d.showModal(); return d }
+const close = () => $('dlg').close()
+const planSel = (cur, withTrial = true) => h('select', { id: 'plan' }, Object.entries(DATA.plans).filter(([k]) => withTrial || k !== 'trial').map(([k, p]) => h('option', { value: k, selected: k === cur }, `${p.label}${p.price ? ' · ' + inr(p.price) + '/mo' : ''} · ${p.maxUsers} users`)))
+function secretDialog(title, shopId, key) {
+  dialog(title, [h('p', { class: 'muted' }, 'Give these to the customer. The key is shown only now and cannot be looked up later (you can make a new one).'),
+    h('label', {}, 'Shop ID'), h('div', { class: 'secret mono' }, shopId), h('label', {}, 'Shop key'), h('div', { class: 'secret mono' }, key)],
+    [h('button', { onclick: () => navigator.clipboard.writeText('Shop ID: ' + shopId + '\nKey: ' + key).then(() => toast('Copied')) }, 'Copy both'), h('button', { class: 'primary', onclick: close }, 'Done')])
+}
+function addDialog() {
+  dialog('New customer', [h('label', {}, 'Business name'), h('input', { id: 'n' }), h('label', {}, 'Phone (optional)'), h('input', { id: 'ph' }), h('label', {}, 'Plan'), planSel('trial'),
+    h('label', {}, 'Months paid (ignored for trial)'), h('input', { id: 'mo', type: 'number', value: 1, min: 1 })],
+    [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
+      try { const r = await api('shops', { name: $('n').value, phone: $('ph').value, plan: $('plan').value, months: Number($('mo').value) }); close(); await load(); secretDialog('Customer created', r.shopId, r.key) } catch (e) { toast(e.message) } } }, 'Create')])
+}
+function payDialog(x) {
+  dialog('Record payment · ' + x.name, [h('p', { class: 'muted' }, 'Use this when a customer paid you by UPI, bank or cash. It extends their subscription from their current end date.'),
+    h('label', {}, 'Plan'), planSel(x.plan === 'trial' ? 'starter' : x.plan, false), h('label', {}, 'Months'), h('input', { id: 'mo', type: 'number', value: 1, min: 1, max: 36 }),
+    h('label', {}, 'Amount received (₹)'), h('input', { id: 'amt', type: 'number', value: DATA.plans[x.plan === 'trial' ? 'starter' : x.plan].price })],
+    [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
+      try { await api('shops/' + x.id + '/payment', { plan: $('plan').value, months: Number($('mo').value), amount: Number($('amt').value) }); close(); toast('Subscription extended'); load() } catch (e) { toast(e.message) } } }, 'Save & extend')])
+  $('plan').onchange = () => { $('amt').value = DATA.plans[$('plan').value].price * Number($('mo').value) }
+  $('mo').oninput = () => { $('amt').value = DATA.plans[$('plan').value].price * Number($('mo').value) }
+  $('amt').value = DATA.plans[$('plan').value].price
+}
+function editDialog(x) {
+  dialog('Edit · ' + x.name, [h('label', {}, 'Business name'), h('input', { id: 'n', value: x.name }), h('label', {}, 'Phone'), h('input', { id: 'ph', value: x.phone }), h('label', {}, 'Plan'), planSel(x.plan),
+    h('label', {}, 'Valid until'), h('input', { id: 'vu', type: 'date', value: x.validUntil < 4102444800000 ? new Date(x.validUntil).toISOString().slice(0, 10) : '' }), h('label', {}, 'Note (only you see this)'), h('input', { id: 'nt', value: x.note })],
+    [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
+      try { const v = $('vu').value; await api('shops/' + x.id, { name: $('n').value, phone: $('ph').value, plan: $('plan').value, note: $('nt').value, ...(v ? { validUntil: new Date(v + 'T23:59:59').getTime() } : {}) }); close(); toast('Saved'); load() } catch (e) { toast(e.message) } } }, 'Save')])
+}
+async function suspend(x) { try { await api('shops/' + x.id, { suspended: x.status !== 'suspended' }); toast(x.status === 'suspended' ? 'Reactivated' : 'Suspended: new records are paused'); load() } catch (e) { toast(e.message) } }
+function resetKey(x) {
+  dialog('Make a new key?', [h('p', {}, 'Every device of ' + x.name + ' will stop syncing until it is given the new key. Use this if the key was shared by mistake.')],
+    [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => { try { const r = await api('shops/' + x.id + '/reset-key', {}); close(); secretDialog('New key', r.shopId, r.key) } catch (e) { toast(e.message) } } }, 'Make new key')])
+}
+$('go').onclick = async () => { KEY = $('key').value.trim(); try { await load(); sessionStorage.setItem('bahi-admin', KEY) } catch (e) { $('err').textContent = e.message } }
+$('key').onkeydown = e => { if (e.key === 'Enter') $('go').click() }
+$('out').onclick = () => { sessionStorage.removeItem('bahi-admin'); KEY = ''; show(false) }
+$('add').onclick = addDialog
+$('search').oninput = $('filter').onchange = () => DATA && render()
+$('hook').textContent = location.host
+if (KEY) load().catch(() => show(false)); else show(false)
+</script>
+</body>
+</html>
