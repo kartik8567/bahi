@@ -1,0 +1,26 @@
+# One VPS, two containers: Bahi + Caddy (automatic HTTPS).
+# Put your settings in a file named .env next to this one (see deploy/env.example).
+services:
+  bahi:
+    build: .
+    restart: unless-stopped
+    environment:
+      ADMIN_KEY: ${ADMIN_KEY:?set ADMIN_KEY in .env}
+      PAY_URL: ${PAY_URL:-}
+      SUPPORT_PHONE: ${SUPPORT_PHONE:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    volumes:
+      - bahi-data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [bahi]
+volumes:
+  bahi-data:
+  caddy-data:
