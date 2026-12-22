@@ -93,6 +93,19 @@ describe('the printed invoice outside India', () => {
     expect(html).toContain('VAT rate')
     for (const indian of ['GSTIN', 'CGST', 'SGST', 'HSN', 'Place of supply', 'Reverse charge', 'Round off', 'Rupees']) expect(html).not.toContain(indian)
   })
+  it('a US invoice lists each line before tax and puts the tax in the totals', async () => {
+    setRegion('US')
+    await saveRecord('business', { ...defaultBusiness('general'), region: 'US', name: 'Dist Co', stateCode: '', address: '1 Main St' })
+    await saveRecord('parties', { id: 'pp', updatedAt: 0, deviceId: '', name: 'Cafe', type: 'customer', phone: '', email: '', gstin: '', address: '572 Main St, Dallas, TX 75201', city: 'Dallas', state: '', creditDays: 15, creditLimit: 0, openingBalance: 0, priceList: 'wholesale' } as never)
+    const v = await newVoucher('sale')
+    v.partyId = 'pp'; v.partyName = 'Cafe'; v.lines = [line(10, 1, 8.25), line(5, 2, 0)]; v.totals = calcTotals(v.lines, false)
+    const html = await invoiceHtml(v)
+    expect(html).not.toContain('<th>Net</th><th>Amount</th>') // one Amount column, not a Net and a taxed Amount side by side
+    expect(html).toContain('<td class="r">10.00</td></tr>') // the taxed line shows its price before tax
+    expect(html).not.toContain('<td>Gross</td>') // Gross only appears when there is a discount
+    expect(html).toContain('Subtotal')
+    expect(html).not.toContain('Dallas, TX 75201, Dallas') // the city is not repeated when the address already has it
+  })
   it('and still shows the Indian fields for an Indian shop', async () => {
     setRegion('IN')
     await saveRecord('business', { ...defaultBusiness('general'), name: 'Shop', gstin: '05ABCDE1234F1Z6', stateCode: '05' })

@@ -12,7 +12,11 @@ export type Synced = {
   deleted?: 0 | 1
 }
 
-export type Industry = 'pharma' | 'fmcg' | 'beverages' | 'garments' | 'hardware' | 'electronics' | 'general'
+export type Industry =
+  | 'pharma' | 'fmcg' | 'beverages' | 'garments' | 'hardware' | 'electronics' | 'general'
+  // United States presets (see industry.ts)
+  | 'us_grocery' | 'us_beverage' | 'us_foodservice' | 'us_janitorial' | 'us_beauty' | 'us_building' | 'us_apparel' | 'us_general'
+  | 'us_restaurant' | 'us_salon' | 'us_repair' | 'us_retail' | 'us_contractor'
 
 export type Features = {
   batches: boolean // batch-wise stock
@@ -43,7 +47,16 @@ export type Business = Synced & {
   bankDetails: string
   terms: string
   defaultCreditDays: number
+  /** US: the sales-tax rate (%) charged when a customer has no rate of their own. Usually state + local. */
+  taxRate?: number
+  /** US: how overtime is worked out on timesheets. Missing = follow the shop's state. */
+  otRule?: OtRule
+  /** US: take this many unpaid break minutes off a shift longer than 6 hours when no break was clocked (0 = off). */
+  autoBreakMin?: number
 }
+
+/** Federal weekly overtime (over 40 h) plus, where it applies, a daily rule. Always check the state's labor department. */
+export type OtRule = 'weekly' | 'daily8' | 'daily12' | 'ca'
 
 export type Item = Synced & {
   name: string
@@ -51,6 +64,7 @@ export type Item = Synced & {
   barcode: string
   hsn: string
   gstRate: number
+  taxable?: boolean // US: charged sales tax or not. Missing = decided by gstRate > 0, as before
   unit: string
   company: string // manufacturer / brand
   category: string
@@ -63,6 +77,7 @@ export type Item = Synced & {
   trackBatch: boolean
   packSize?: number // how many units in a case / carton / dozen (0 or 1 = sold only loose)
   packUnit?: string // what that pack is called: case, carton, dozen
+  service?: boolean // a service or fee (delivery, labour, restocking): sold on bills, never counted as stock
 }
 
 export type Batch = Synced & {
@@ -84,6 +99,14 @@ export type Party = Synced & {
   gstin: string
   stateCode: string
   taxExempt?: boolean // resale / tax-exempt customer: no tax is charged on their bills
+  taxKind?: 'resale' | 'nonprofit' | 'government' | 'other' // US: why they are exempt
+  taxCert?: string // US: resale / exemption certificate number on file
+  taxCertState?: string // US: state that issued it
+  taxCertExpires?: string // US: YYYY-MM-DD, '' when it does not expire
+  taxRate?: number // US: sales-tax rate (%) for where they take delivery; overrides the shop's default
+  shipTo?: string // US: delivery address when it differs from the billing address
+  earlyPct?: number // US: early-payment discount, e.g. 2 in "2/10 net 30"
+  earlyDays?: number // days to take that discount, e.g. 10
   address: string
   city: string
   pincode?: string
@@ -118,6 +141,8 @@ export type Line = {
   expiry: string
   mrp: number
   qty: number // for 'adjust' may be negative
+  svc?: boolean // service / fee line: no stock moves
+  listRate?: number // US: the sales-tax rate this line would carry if the customer were not exempt (0 = a non-taxable item)
   free: number
   rate: number
   discPct: number
@@ -147,6 +172,9 @@ export type Voucher = Synced & {
   partyName: string // snapshot (also used for walk-in name)
   partyGstin: string
   taxExempt?: boolean // party buys tax-free (resale customer): every line is charged at 0%
+  po?: string // US: the customer's purchase-order number, printed on the invoice
+  shipTo?: string // US: delivery address shown on the invoice
+  exempt?: { kind: string; cert: string; state: string } // US: why no tax was charged (snapshot of the customer's certificate)
   channel: 'b2b' | 'b2c'
   interState: boolean
   placeOfSupply: string
@@ -221,7 +249,7 @@ export type Visit = Synced & {
 export type Perm =
   | 'sell' | 'buy' | 'money_in' | 'money_out' | 'stock_adjust' | 'edit_bills' | 'all_bills'
   | 'items' | 'parties' | 'credit_terms' | 'override_credit' | 'see_costs' | 'reports' | 'edocs'
-  | 'orders' | 'routes'
+  | 'orders' | 'routes' | 'team'
   | 'data' | 'settings' | 'users'
 
 export type Role = 'owner' | 'manager' | 'accountant' | 'sales' | 'field' | 'store'
@@ -301,5 +329,55 @@ export type StockRow = { batchKey: string; itemId: string; qty: number }
 export type BalRow = { partyId: string; balance: number }
 
 export type OutboxRow = { key: string; table: SyncTable; id: string; at: number }
-export type SyncTable = 'business' | 'items' | 'batches' | 'parties' | 'vouchers' | 'users' | 'audit' | 'routes' | 'orders' | 'visits'
+export type SyncTable = 'business' | 'items' | 'batches' | 'parties' | 'vouchers' | 'users' | 'audit' | 'routes' | 'orders' | 'visits' | 'employees' | 'shifts' | 'punches' | 'timeoff'
 export type Meta = { key: string; value: unknown }
+
+// ---- team: people, time clock, schedule (United States and anywhere hourly staff are paid by the hour) ----
+export type Employee = Synced & {
+  name: string
+  phone: string
+  email: string
+  position: string // Cashier, Driver, Line cook, Stylist
+  payType: 'hourly' | 'salary'
+  rate: number // $ per hour; for salaried staff the hourly equivalent is only used for cost estimates
+  otExempt?: boolean // salaried and exempt from overtime rules (the owner decides, with their accountant)
+  startDate: string
+  active: boolean
+  pinHash: string // clock-in PIN (PBKDF2), separate from the staff login PIN
+  pinSalt: string
+  notes: string
+}
+
+/** One working period. 'out' is empty while the person is still clocked in. Times are epoch ms. */
+export type Punch = Synced & {
+  employeeId: string
+  employeeName: string // snapshot
+  date: string // YYYY-MM-DD the shift started
+  in: number
+  out: number // 0 = still working
+  breakMin: number // unpaid break minutes already taken
+  breakStart: number // 0 unless on a break right now
+  note: string
+  source: 'clock' | 'manual'
+  editedBy?: string // set when a manager changed the times by hand
+}
+
+export type Shift = Synced & {
+  employeeId: string // '' = open shift nobody has taken
+  date: string
+  start: string // HH:MM
+  end: string // HH:MM (may be earlier than start for a night shift: it ends the next day)
+  position: string
+  note: string
+}
+
+export type TimeOff = Synced & {
+  employeeId: string
+  employeeName: string
+  from: string
+  to: string
+  kind: 'pto' | 'sick' | 'unpaid'
+  hours: number // paid hours per day for pto/sick
+  status: 'pending' | 'approved' | 'declined'
+  note: string
+}

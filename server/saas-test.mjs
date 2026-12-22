@@ -23,7 +23,7 @@ old.exec(`CREATE TABLE shops (id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash 
 old.close()
 
 const ADMIN = 'adm_test_key'
-const srv = spawn(process.execPath, [join(here, 'server.mjs')], { env: { ...process.env, PORT, DB: DBFILE, ADMIN_KEY: ADMIN, RAZORPAY_WEBHOOK_SECRET: 'whsec', PAY_URL: 'https://pay.example/r', TRIAL_DAYS: '14', GRACE_DAYS: '3' }, stdio: 'ignore' })
+const srv = spawn(process.execPath, [join(here, 'server.mjs')], { env: { ...process.env, PORT, DB: DBFILE, ADMIN_KEY: ADMIN, RAZORPAY_WEBHOOK_SECRET: 'whsec', STRIPE_WEBHOOK_SECRET: 'stripesec', SUPPORT_EMAIL: 'help@example.com', PAY_URL: 'https://pay.example/r', PAY_URL_USD: 'https://buy.stripe.com/test_abc', TRIAL_DAYS: '14', GRACE_DAYS: '3' }, stdio: 'ignore' })
 const done = code => { srv.kill(); try { rmSync(dir, { recursive: true, force: true }) } catch {} ; console.log(failed ? `${failed} FAILED, ${passed} passed` : `all ${passed} checks passed`); process.exit(code) }
 for (let i = 0; i < 50; i++) { try { if ((await fetch(url + '/api/health')).ok) break } catch {} await new Promise(r => setTimeout(r, 100)) }
 
@@ -120,11 +120,32 @@ try {
   ok('unknown shop in notes is ignored', (await hook('shop_nope', 'pay_2')).ignored)
   ok('webhook not affecting other shops', (await J('/api/admin/shops', undefined, A)).shops.find(x => x.id === a.shopId).plan === 'starter')
 
+  // 10b. United States: a shop that signs up from the US is billed in dollars, and Stripe pays it
+  const us = await J('/api/shops', { name: 'Texas Grocers', currency: 'USD' })
+  ok('US shop signs up on a trial', us.status === 201 && us.subscription.status === 'trial', us)
+  ok('US shop gets the Stripe link, not the rupee link', us.subscription.payUrl === 'https://buy.stripe.com/test_abc?client_reference_id=' + us.shopId, us.subscription.payUrl)
+  ok('US shop sees dollar pricing', us.subscription.currency === 'USD' && us.subscription.supportEmail === 'help@example.com', us.subscription)
+  const usSub = (await J('/api/subscription', undefined, sh(us))).price
+  ok('trial has no price', usSub === 0, usSub)
+  const stripe = (shopId, id, o = {}, sig, ts = Math.floor(Date.now() / 1000)) => {
+    const raw = JSON.stringify({ type: 'checkout.session.completed', data: { object: { id, client_reference_id: shopId, payment_status: 'paid', amount_total: 5900, currency: 'usd', metadata: { plan: 'business', months: '1' }, ...o } } })
+    return J('/api/pay/stripe', undefined, { 'stripe-signature': sig ?? `t=${ts},v1=${createHmac('sha256', 'stripesec').update(ts + '.' + raw).digest('hex')}` }, raw)
+  }
+  ok('Stripe: bad signature rejected', (await stripe(us.shopId, 'cs_1', {}, 't=1,v1=deadbeef')).status === 400)
+  ok('Stripe: an old (replayed) signature is rejected', (await stripe(us.shopId, 'cs_1', {}, undefined, Math.floor(Date.now() / 1000) - 3600)).status === 400)
+  ok('Stripe: unpaid session ignored', (await stripe(us.shopId, 'cs_2', { payment_status: 'unpaid' })).ignored === true)
+  ok('Stripe: paid session accepted', (await stripe(us.shopId, 'cs_3')).ok === true)
+  ok('Stripe: the same session twice does not extend twice', (await stripe(us.shopId, 'cs_3')).duplicate === true)
+  const usAfter = (await J('/api/admin/shops', undefined, A)).shops.find(x => x.id === us.shopId)
+  ok('US shop is now on Business, paid', usAfter.plan === 'business' && usAfter.status === 'active' && usAfter.price === 59 && usAfter.currency === 'USD', usAfter)
+  ok('Stripe: unknown shop ignored', (await stripe('shop_nope', 'cs_4')).ignored)
+
   // 11. summary numbers
   const sum = (await J('/api/admin/shops', undefined, A)).summary
-  ok('summary counts customers', sum.total === 4, sum)
+  ok('summary counts customers', sum.total === 5, sum)
   ok('MRR = starter 499 + business 999', sum.mrr === 1498, sum.mrr)
   ok('payments are recorded', sum.collectedThisMonth === 998 + 499 + 999 + 999, sum.collectedThisMonth)
+  ok('dollar payments are kept apart from rupee ones', sum.collectedThisMonthUsd === 59 && sum.mrrUsd === 59, [sum.collectedThisMonthUsd, sum.mrrUsd])
 
   // 12. sign-up rate limit
   let limited = false

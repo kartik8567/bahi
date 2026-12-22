@@ -85,7 +85,7 @@ export async function postVoucher(v: Voucher) {
       for (let i = 0; i < v.lines.length; i++) {
         const l = v.lines[i]
         const units = (l.qty || 0) + (l.free || 0)
-        if (!l.itemId || !units) continue
+        if (!l.itemId || !units || l.svc) continue
         let cost = 0
         if (v.type === 'purchase') cost = units ? l.taxable / units : l.rate
         else {

@@ -3,6 +3,7 @@
 import { db, deviceId, getMeta, setMeta, SYNC_TABLES } from './db'
 import { postPartyOpening, postVoucher } from './post'
 import type { Party, SyncTable, Voucher } from './types'
+import { region } from './region'
 
 export type SyncConfig = { url: string; shopId: string; key: string }
 export type SyncState = { status: 'off' | 'idle' | 'syncing' | 'offline' | 'error'; lastAt: number; message: string; pending: number }
@@ -117,7 +118,7 @@ export async function registerShop(url: string, name: string): Promise<SyncConfi
   let ref = ''
   try { ref = localStorage.getItem('bahi-ref') || '' } catch { /* ignore */ }
   const res = await fetch(url.replace(/\/$/, '') + '/api/shops', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, ref }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, ref, currency: region().currency === 'USD' ? 'USD' : 'INR' }),
   })
   if (!res.ok) throw new Error(await res.text())
   const { shopId, key, subscription } = await res.json()

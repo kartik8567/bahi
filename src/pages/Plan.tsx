@@ -38,6 +38,7 @@ export function SubscriptionCard() {
           <div className="kv"><span>Plan</span><b>{s.planLabel}</b></div>
           <div className="kv"><span>Status</span><b className={s.locked ? 'bad-t' : s.status === 'grace' ? 'warn-t' : 'good-t'}>{LABEL[s.status]}</b></div>
           <div className="kv"><span>{s.locked ? 'Ended on' : 'Valid until'}</span><b>{endsOn(s)}{s.validUntil < 4102444800000 && s.daysLeft >= 0 ? ` · ${s.daysLeft} days left` : ''}</b></div>
+          {!!s.price && <div className="kv"><span>Price</span><b>{(s.currency === 'USD' ? '$' : '₹') + s.price.toLocaleString(s.currency === 'USD' ? 'en-US' : 'en-IN')} a month</b></div>}
           <div className="kv"><span>Staff logins included</span><b>{s.maxUsers}</b></div>
           <div className="kv"><span>Shop ID (for support)</span><code>{cfg.shopId}</code></div>
           <div className="row gap">

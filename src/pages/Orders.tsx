@@ -440,7 +440,7 @@ function Visits() {
           <thead><tr><th className="l">Time</th><th className="l">Salesman</th><th className="l">Party</th><th className="l">Result</th><th className="l hide-sm">Where</th></tr></thead>
           <tbody>{list.map(v => (
             <tr key={v.id}>
-              <td className="l">{new Date(v.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</td><td className="l">{v.salesmanName || 'Owner'}</td><td className="l">{v.partyName}</td>
+              <td className="l">{new Date(v.at).toLocaleTimeString(region().locale, { hour: '2-digit', minute: '2-digit' })}</td><td className="l">{v.salesmanName || 'Owner'}</td><td className="l">{v.partyName}</td>
               <td className="l">{v.outcome === 'order' ? <a href={'#/order/' + v.orderId}>Order {money(v.amount)}</a> : v.outcome === 'payment' ? `Payment ${money(v.amount)}` : <span className="warn-t">No order · {v.reason}</span>}</td>
               <td className="l hide-sm">{v.geo ? <a target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${v.geo.lat},${v.geo.lng}`}>Map (±{v.geo.acc} m)</a> : <span className="muted">—</span>}</td>
             </tr>

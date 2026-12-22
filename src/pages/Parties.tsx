@@ -5,9 +5,11 @@ import { fmtDate, money, STATES, sym, validGstin } from '../lib/format'
 import { region } from '../lib/region'
 import { useBalances, useBusiness, useParties } from '../lib/hooks'
 import { openBills, postPartyOpening, VT } from '../lib/post'
-import { whatsappLink } from '../lib/print'
+import { canMessage, whatsappLink } from '../lib/print'
 import type { Business, Party, PartyType } from '../lib/types'
 import { audit, can } from '../lib/auth'
+import { US_STATES, fmtPhoneUS, validZip } from '../lib/us'
+import { EXEMPT_KINDS } from '../lib/ustax'
 import { Empty, Field, Icon, Missing, Modal, PageHead, Stat, Tabs, go, numIn, toast } from '../ui'
 
 type PartyEditorProps = { party?: Party; initialName?: string; defaultType?: PartyType; onClose: (p?: Party) => void }
@@ -25,12 +27,16 @@ function PartyEditorForm({ party, initialName = '', defaultType = 'customer', on
   })
   const set = (patch: Partial<Party>) => setP(x => ({ ...x, ...patch }))
   const IN = region().indiaDocs
+  const US = region().freeRate
   const gstOk = !IN || validGstin(p.gstin)
   const terms = can('credit_terms')
   async function save() {
     if (!p.name.trim()) return toast('Name is required', 'bad')
     if (!gstOk) return toast('GSTIN looks wrong (15 characters, e.g. 05ABCDE1234F1Z5)', 'bad')
     if (IN && p.pincode && !/^[1-9]\d{5}$/.test(p.pincode)) return toast('PIN code must be 6 digits', 'bad')
+    if (US && !validZip(p.pincode ?? '')) return toast('ZIP code should be 5 digits (or 5+4)', 'bad')
+    if (US && p.taxRate !== undefined && !(p.taxRate >= 0 && p.taxRate <= 20)) return toast('Sales tax rate should be between 0 and 20%', 'bad')
+    if (US && p.earlyPct && (p.earlyPct < 0 || p.earlyPct > 25 || !p.earlyDays)) return toast('Early-pay discount: enter a percentage (up to 25) and the number of days', 'bad')
     if (!can('parties')) return toast('You are not allowed to add or edit parties', 'bad')
     if (party && !can('credit_terms') && (party.creditDays !== p.creditDays || party.creditLimit !== p.creditLimit || party.openingBalance !== p.openingBalance)) return toast('You are not allowed to change credit terms', 'bad')
     const saved = await saveRecord('parties', { ...p, name: p.name.trim(), gstin: p.gstin.trim().toUpperCase() })
@@ -49,19 +55,34 @@ function PartyEditorForm({ party, initialName = '', defaultType = 'customer', on
             <option value="customer">Customer (you sell)</option><option value="supplier">Supplier (you buy)</option><option value="both">Both</option>
           </select>
         </Field>
-        <Field label="Phone (WhatsApp)"><input inputMode="tel" value={p.phone} onChange={e => set({ phone: e.target.value })} /></Field>
+        <Field label={US ? 'Phone' : 'Phone (WhatsApp)'}><input inputMode="tel" value={p.phone} onChange={e => set({ phone: e.target.value })} onBlur={() => US && set({ phone: fmtPhoneUS(p.phone) })} placeholder={US ? '(555) 123-4567' : undefined} /></Field>
+        {US && <Field label="Email" span={2} hint="Used for invoices and payment reminders"><input type="email" value={p.email} onChange={e => set({ email: e.target.value })} /></Field>}
         <Field label={region().taxIdLabel} hint={!gstOk ? <span className="bad-t">Not a valid GSTIN: check every character (15 in total)</span> : region().taxIdHint}>
           <input aria-invalid={!gstOk} value={p.gstin} onChange={e => { const g = e.target.value.toUpperCase(); set({ gstin: g, ...(IN && validGstin(g) && g && STATES.some(([c]) => c === g.slice(0, 2)) ? { stateCode: g.slice(0, 2) } : {}) }) }} />
         </Field>
-        {IN ? <Field label="State">
+        {US && <Field label="State"><select value={p.stateCode} onChange={e => set({ stateCode: e.target.value })}><option value="">Choose…</option>{US_STATES.map(s => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>}
+        {US ? null : IN ? <Field label="State">
           <select value={p.stateCode} onChange={e => set({ stateCode: e.target.value })}>{STATES.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select>
         </Field> : <Field label="Tax-exempt customer" hint="Resale customers: no tax is charged on their bills"><label className="check"><input type="checkbox" checked={!!p.taxExempt} onChange={e => set({ taxExempt: e.target.checked })} /> Do not charge {region().taxName}</label></Field>}
         <Field label="City / area"><input value={p.city} onChange={e => set({ city: e.target.value })} /></Field>
         <Field label={region().postcodeLabel}><input inputMode={IN ? 'numeric' : 'text'} maxLength={IN ? 6 : 10} value={p.pincode ?? ''} onChange={e => set({ pincode: IN ? e.target.value.replace(/\D/g, '') : e.target.value })} /></Field>
-        <Field label="Address" span={2}><input value={p.address} onChange={e => set({ address: e.target.value })} /></Field>
+        <Field label={US ? 'Billing address' : 'Address'} span={2}><input value={p.address} onChange={e => set({ address: e.target.value })} /></Field>
+        {US && <Field label="Ship-to address" span={2} hint="Only if goods go somewhere else. Tax follows the delivery address."><input value={p.shipTo ?? ''} onChange={e => set({ shipTo: e.target.value })} /></Field>}
+        {US && <Field label="Sales tax rate (%)" hint={`Rate where they take delivery. Empty = your default (${biz?.taxRate ?? 0}%).`}><input type="number" step="0.001" min="0" max="20" value={p.taxRate ?? ''} onChange={e => set({ taxRate: e.target.value === '' ? undefined : numIn(e.target.value) })} /></Field>}
+        {US && <div className="field span2">
+          <span className="lbl">Tax-exempt customer</span>
+          <label className="check"><input type="checkbox" checked={!!p.taxExempt} onChange={e => set({ taxExempt: e.target.checked, taxKind: e.target.checked ? (p.taxKind ?? 'resale') : p.taxKind })} /> No sales tax on their invoices (buys to resell, nonprofit, government…)</label>
+          <span className="hint">Keep their signed exemption or resale certificate. Without a valid one, you can be held for the tax.</span>
+        </div>}
+        {US && p.taxExempt && <Field label="Exemption type"><select value={p.taxKind ?? 'resale'} onChange={e => set({ taxKind: e.target.value as Party['taxKind'] })}>{EXEMPT_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>}
+        {US && p.taxExempt && <Field label="Certificate number" hint={!(p.taxCert ?? '').trim() ? <span className="warn-t">None on file yet</span> : undefined}><input value={p.taxCert ?? ''} onChange={e => set({ taxCert: e.target.value })} /></Field>}
+        {US && p.taxExempt && <Field label="Issued by state"><select value={p.taxCertState ?? ''} onChange={e => set({ taxCertState: e.target.value })}><option value="">Choose…</option>{US_STATES.map(s => <option key={s.code} value={s.code}>{s.code}</option>)}</select></Field>}
+        {US && p.taxExempt && <Field label="Certificate expires" hint="Empty if it does not expire"><input type="date" value={p.taxCertExpires ?? ''} onChange={e => set({ taxCertExpires: e.target.value })} /></Field>}
         {IN && <Field label="Distance (km)" hint="For e-way bills"><input type="number" value={p.distanceKm || ''} onChange={e => set({ distanceKm: numIn(e.target.value) })} /></Field>}
         {biz?.features.drugLicence && <Field label="Drug licence no." span={2}><input value={p.dlNo} onChange={e => set({ dlNo: e.target.value })} placeholder="20B / 21B …" /></Field>}
-        <Field label="Credit days"><input type="number" disabled={!terms} value={p.creditDays} onChange={e => set({ creditDays: numIn(e.target.value) })} /></Field>
+        <Field label={US ? 'Payment terms (net days)' : 'Credit days'} hint={US ? '30 = Net 30, 0 = due on receipt' : undefined}><input type="number" disabled={!terms} value={p.creditDays} onChange={e => set({ creditDays: numIn(e.target.value) })} /></Field>
+        {US && <Field label="Early-pay discount (%)" hint="The 2 in 2/10 Net 30. Empty = none."><input type="number" step="0.1" min="0" max="25" disabled={!terms} value={p.earlyPct || ''} onChange={e => set({ earlyPct: numIn(e.target.value) })} /></Field>}
+        {US && !!p.earlyPct && <Field label="…if paid within (days)" hint="The 10 in 2/10 Net 30"><input type="number" min="1" disabled={!terms} value={p.earlyDays || ''} onChange={e => set({ earlyDays: numIn(e.target.value) })} /></Field>}
         <Field label={`Credit limit (${sym()})`} hint="0 = no limit"><input type="number" disabled={!terms} value={p.creditLimit || ''} onChange={e => set({ creditLimit: numIn(e.target.value) })} /></Field>
         <Field label="Price list">
           <select value={p.priceTier} onChange={e => set({ priceTier: e.target.value as Party['priceTier'] })}>
@@ -73,7 +94,7 @@ function PartyEditorForm({ party, initialName = '', defaultType = 'customer', on
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={() => onClose()}>Cancel</button>
-        <button className="btn primary" onClick={save}>Save party</button>
+        <button className="btn primary" onClick={save}>{US ? 'Save customer or vendor' : 'Save party'}</button>
       </div>
     </Modal>
   )
@@ -146,7 +167,7 @@ export function PartyDetail({ id }: { id: string }) {
   const overdueAmt = overdue.reduce((a, b) => a + b.open, 0)
   let running = 0
 
-  const reminder = `Namaste ${party.name},\n\nThis is a gentle reminder from ${biz?.name ?? 'us'}. Your outstanding balance is ${money(balance)}` +
+  const reminder = `${region().freeRate ? 'Hi' : 'Namaste'} ${party.name},\n\nThis is a gentle reminder from ${biz?.name ?? 'us'}. Your outstanding balance is ${money(balance)}` +
     (overdue.length ? `, of which ${money(overdueAmt)} is overdue:\n` + overdue.slice(0, 8).map(b => `• ${b.no} dated ${fmtDate(b.date)}: ${money(b.open)} (${b.overdueDays} days overdue)`).join('\n') : '.') +
     `\n\nPlease arrange the payment at the earliest.${biz?.bankDetails ? '\n' + biz.bankDetails : ''}\n\nThank you.`
 
@@ -156,7 +177,7 @@ export function PartyDetail({ id }: { id: string }) {
         sub={<>{party.city}{party.phone ? ' · ' + party.phone : ''}{party.gstin ? ' · ' + region().taxIdLabel + ' ' + party.gstin : ''}{party.dlNo ? ' · DL ' + party.dlNo : ''}</>}
         actions={<>
           {can('parties') && <button className="btn" onClick={() => setEditing(true)}><Icon name="edit" /> Edit</button>}
-          {party.phone && balance > 0 && <a className="btn" href={whatsappLink(party.phone, reminder)} target="_blank" rel="noreferrer"><Icon name="share" /> Send reminder</a>}
+          {canMessage(party) && balance > 0 && <a className="btn" href={whatsappLink(party.phone, reminder, { email: party.email, subject: `Account reminder from ${biz?.name ?? ''}` })} target="_blank" rel="noreferrer"><Icon name="share" /> Send reminder</a>}
           {party.type !== 'supplier'
             ? <>{can('money_in') && <button className="btn" onClick={() => go(`new/receipt?party=${id}`)}>Receive payment</button>}{can('sell') && <button className="btn primary" onClick={() => go(`new/sale?party=${id}`)}>New sale</button>}</>
             : <>{can('money_out') && <button className="btn" onClick={() => go(`new/payment?party=${id}`)}>Pay supplier</button>}{can('buy') && <button className="btn primary" onClick={() => go(`new/purchase?party=${id}`)}>New purchase</button>}</>}

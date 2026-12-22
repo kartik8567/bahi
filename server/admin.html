@@ -70,6 +70,9 @@
 const $ = id => document.getElementById(id)
 let KEY = sessionStorage.getItem('bahi-admin') || '', DATA = null
 const inr = n => '₹' + Math.round(n).toLocaleString('en-IN')
+const usd = n => '$' + (Math.round(n * 100) / 100).toLocaleString('en-US')
+const money = (n, c) => (c === 'USD' ? usd(n) : inr(n))
+const priceOf = (p, c) => (c === 'USD' ? p.usd : p.price)
 const fmt = t => t >= 4102444800000 ? 'No end date' : new Date(t).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 const ago = t => { if (!t) return 'never'; const m = (Date.now() - t) / 60000; return m < 2 ? 'just now' : m < 90 ? Math.round(m) + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago' }
 // build DOM with text nodes only, so a shop called "<img onerror=…>" can never run code here
@@ -94,15 +97,15 @@ async function load() {
 function render() {
   const { shops, summary: s, plans, payments } = DATA
   $('cards').replaceChildren(
-    ...[['Customers', s.total, ''], ['On free trial', s.trial, 'not paying yet'], ['Paying', s.paying, 'active subscriptions'], ['Monthly revenue', inr(s.mrr), 'from current plans'],
-      ['Collected this month', inr(s.collectedThisMonth), 'payments recorded'], ['Ending in 7 days', s.expiringSoon, 'call these'], ['Lapsed', s.lapsed, 'locked until they pay']]
+    ...[['Customers', s.total, ''], ['On free trial', s.trial, 'not paying yet'], ['Paying', s.paying, 'active subscriptions'], ['Monthly revenue', s.mrrUsd ? usd(s.mrrUsd) + (s.mrr ? ' + ' + inr(s.mrr) : '') : inr(s.mrr), 'from current plans'],
+      ['Collected this month', s.collectedThisMonthUsd ? usd(s.collectedThisMonthUsd) + (s.collectedThisMonth ? ' + ' + inr(s.collectedThisMonth) : '') : inr(s.collectedThisMonth), 'payments recorded'], ['Ending in 7 days', s.expiringSoon, 'call these'], ['Lapsed', s.lapsed, 'locked until they pay']]
       .map(([k, v, sub]) => h('div', { class: 'card' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, sub))))
   const q = $('search').value.toLowerCase(), f = $('filter').value
   const list = shops.filter(x => (!q || (x.name + ' ' + x.phone + ' ' + x.id).toLowerCase().includes(q)) &&
     (!f || (f === 'trial' && x.status === 'trial') || (f === 'active' && x.status === 'active' && x.plan !== 'trial') || (f === 'soon' && !x.locked && x.daysLeft <= 7 && x.validUntil < 4102444800000) || (f === 'lapsed' && x.locked)))
   $('rows').replaceChildren(...(list.length ? list.map(x => h('tr', {},
     h('td', {}, h('b', {}, x.name), h('div', { class: 'muted mono' }, x.id + (x.phone ? ' · ' + x.phone : '') + (x.ref ? ' · ref ' + x.ref : ''))),
-    h('td', {}, x.planLabel),
+    h('td', {}, x.planLabel, x.currency === 'USD' ? h('div', { class: 'muted' }, 'US · ' + usd(x.price) + '/mo') : ''),
     h('td', {}, h('span', { class: 'pill ' + x.status }, x.status === 'trial' ? `Trial · ${Math.max(x.daysLeft, 0)}d left` : x.status === 'grace' ? 'Grace period' : x.status === 'active' ? 'Active' : x.status === 'suspended' ? 'Suspended' : 'Expired')),
     h('td', {}, fmt(x.validUntil), x.validUntil < 4102444800000 && x.daysLeft >= 0 ? h('div', { class: 'muted' }, x.daysLeft + ' days') : ''),
     h('td', { class: 'muted' }, ago(x.lastSync)),
@@ -114,33 +117,34 @@ function render() {
       h('button', { class: 'sm ' + (x.status === 'suspended' ? '' : 'danger'), onclick: () => suspend(x) }, x.status === 'suspended' ? 'Reactivate' : 'Suspend'))),
   )) : [h('tr', {}, h('td', { colspan: 7, class: 'empty' }, shops.length ? 'No customers match.' : 'No customers yet. They appear here when someone starts the app, or add one yourself.'))]))
   const name = Object.fromEntries(shops.map(x => [x.id, x.name]))
-  $('pays').replaceChildren(...(payments.length ? payments.map(p => h('tr', {}, h('td', {}, new Date(p.at).toLocaleString('en-IN')), h('td', {}, name[p.shop_id] || p.shop_id), h('td', {}, plans[p.plan]?.label || p.plan), h('td', { class: 'r' }, p.months), h('td', { class: 'r' }, inr(p.amount)), h('td', {}, p.source)))
+  $('pays').replaceChildren(...(payments.length ? payments.map(p => h('tr', {}, h('td', {}, new Date(p.at).toLocaleString('en-IN')), h('td', {}, name[p.shop_id] || p.shop_id), h('td', {}, plans[p.plan]?.label || p.plan), h('td', { class: 'r' }, p.months), h('td', { class: 'r' }, money(p.amount, p.currency)), h('td', {}, p.source)))
     : [h('tr', {}, h('td', { colspan: 6, class: 'empty' }, 'No payments yet.'))]))
-  $('notes').textContent = (DATA.webhook ? 'Razorpay payments extend customers automatically.' : 'Razorpay auto-renew is off (set RAZORPAY_WEBHOOK_SECRET on the server). Record payments by hand.') + (DATA.payUrl ? '' : ' Renewal link is not set (PAY_URL), so customers are told to contact you.')
+  $('notes').textContent = (DATA.webhook ? 'Razorpay payments extend customers automatically.' : 'Razorpay auto-renew is off (set RAZORPAY_WEBHOOK_SECRET on the server). Record payments by hand.') + (DATA.stripe ? ' Stripe payments (US) extend customers automatically.' : ' Stripe auto-renew for US customers is off (set STRIPE_WEBHOOK_SECRET).') + (DATA.payUrl ? '' : ' Renewal link is not set (PAY_URL), so customers are told to contact you.')
 }
 function dialog(title, body, foot) { const d = $('dlg'); d.replaceChildren(h('h3', {}, title), ...body, h('div', { class: 'foot' }, ...foot)); d.showModal(); return d }
 const close = () => $('dlg').close()
-const planSel = (cur, withTrial = true) => h('select', { id: 'plan' }, Object.entries(DATA.plans).filter(([k]) => withTrial || k !== 'trial').map(([k, p]) => h('option', { value: k, selected: k === cur }, `${p.label}${p.price ? ' · ' + inr(p.price) + '/mo' : ''} · ${p.maxUsers} users`)))
+const planSel = (cur, withTrial = true, cur$ = 'INR') => h('select', { id: 'plan' }, Object.entries(DATA.plans).filter(([k]) => withTrial || k !== 'trial').map(([k, p]) => h('option', { value: k, selected: k === cur }, `${p.label}${priceOf(p, cur$) ? ' · ' + money(priceOf(p, cur$), cur$) + '/mo' : ''} · ${p.maxUsers} users`)))
 function secretDialog(title, shopId, key) {
   dialog(title, [h('p', { class: 'muted' }, 'Give these to the customer. The key is shown only now and cannot be looked up later (you can make a new one).'),
     h('label', {}, 'Shop ID'), h('div', { class: 'secret mono' }, shopId), h('label', {}, 'Shop key'), h('div', { class: 'secret mono' }, key)],
     [h('button', { onclick: () => navigator.clipboard.writeText('Shop ID: ' + shopId + '\nKey: ' + key).then(() => toast('Copied')) }, 'Copy both'), h('button', { class: 'primary', onclick: close }, 'Done')])
 }
 function addDialog() {
-  dialog('New customer', [h('label', {}, 'Business name'), h('input', { id: 'n' }), h('label', {}, 'Phone (optional)'), h('input', { id: 'ph' }), h('label', {}, 'Plan'), planSel('trial'),
+  dialog('New customer', [h('label', {}, 'Business name'), h('input', { id: 'n' }), h('label', {}, 'Phone (optional)'), h('input', { id: 'ph' }), h('label', {}, 'Country'), h('select', { id: 'cur', onchange: () => { $('plan').replaceWith(planSel($('plan').value, true, $('cur').value)) } }, h('option', { value: 'INR' }, 'India (₹)'), h('option', { value: 'USD' }, 'United States ($)')),
+    h('label', {}, 'Plan'), planSel('trial'),
     h('label', {}, 'Months paid (ignored for trial)'), h('input', { id: 'mo', type: 'number', value: 1, min: 1 })],
     [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
-      try { const r = await api('shops', { name: $('n').value, phone: $('ph').value, plan: $('plan').value, months: Number($('mo').value) }); close(); await load(); secretDialog('Customer created', r.shopId, r.key) } catch (e) { toast(e.message) } } }, 'Create')])
+      try { const r = await api('shops', { name: $('n').value, phone: $('ph').value, plan: $('plan').value, months: Number($('mo').value), currency: $('cur').value }); close(); await load(); secretDialog('Customer created', r.shopId, r.key) } catch (e) { toast(e.message) } } }, 'Create')])
 }
 function payDialog(x) {
   dialog('Record payment · ' + x.name, [h('p', { class: 'muted' }, 'Use this when a customer paid you by UPI, bank or cash. It extends their subscription from their current end date.'),
-    h('label', {}, 'Plan'), planSel(x.plan === 'trial' ? 'starter' : x.plan, false), h('label', {}, 'Months'), h('input', { id: 'mo', type: 'number', value: 1, min: 1, max: 36 }),
-    h('label', {}, 'Amount received (₹)'), h('input', { id: 'amt', type: 'number', value: DATA.plans[x.plan === 'trial' ? 'starter' : x.plan].price })],
+    h('label', {}, 'Plan'), planSel(x.plan === 'trial' ? 'starter' : x.plan, false, x.currency), h('label', {}, 'Months'), h('input', { id: 'mo', type: 'number', value: 1, min: 1, max: 36 }),
+    h('label', {}, 'Amount received (' + (x.currency === 'USD' ? '$' : '₹') + ')'), h('input', { id: 'amt', type: 'number', value: priceOf(DATA.plans[x.plan === 'trial' ? 'starter' : x.plan], x.currency) })],
     [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
       try { await api('shops/' + x.id + '/payment', { plan: $('plan').value, months: Number($('mo').value), amount: Number($('amt').value) }); close(); toast('Subscription extended'); load() } catch (e) { toast(e.message) } } }, 'Save & extend')])
-  $('plan').onchange = () => { $('amt').value = DATA.plans[$('plan').value].price * Number($('mo').value) }
-  $('mo').oninput = () => { $('amt').value = DATA.plans[$('plan').value].price * Number($('mo').value) }
-  $('amt').value = DATA.plans[$('plan').value].price
+  $('plan').onchange = () => { $('amt').value = priceOf(DATA.plans[$('plan').value], x.currency) * Number($('mo').value) }
+  $('mo').oninput = () => { $('amt').value = priceOf(DATA.plans[$('plan').value], x.currency) * Number($('mo').value) }
+  $('amt').value = priceOf(DATA.plans[$('plan').value], x.currency)
 }
 function editDialog(x) {
   dialog('Edit · ' + x.name, [h('label', {}, 'Business name'), h('input', { id: 'n', value: x.name }), h('label', {}, 'Phone'), h('input', { id: 'ph', value: x.phone }), h('label', {}, 'Plan'), planSel(x.plan),

@@ -7,8 +7,11 @@ services:
     environment:
       ADMIN_KEY: ${ADMIN_KEY:?set ADMIN_KEY in .env}
       PAY_URL: ${PAY_URL:-}
+      PAY_URL_USD: ${PAY_URL_USD:-}
       SUPPORT_PHONE: ${SUPPORT_PHONE:-}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     volumes:
       - bahi-data:/data
   caddy:

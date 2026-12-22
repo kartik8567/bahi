@@ -34,7 +34,7 @@ export function daysBetween(a: string, b: string): number {
 export function fmtDate(s: string): string {
   if (!s) return ''
   const [y, m, d] = s.split('-')
-  return `${d}-${m}-${y}`
+  return region().dateFmt === 'mdy' ? `${m}/${d}/${y}` : `${d}-${m}-${y}`
 }
 export function fmtExpiry(s: string): string {
   if (!s) return ''

@@ -1,11 +1,12 @@
 // The shop's subscription, as last reported by the sync server. The app keeps working offline either way:
 // the lock only stops NEW bills once the plan has clearly ended (and the server enforces the same rule on sync).
 import { useLiveQuery } from 'dexie-react-hooks'
+import { region } from './region'
 import { db, getMeta } from './db'
 
 export type Subscription = {
   plan: string; planLabel: string; status: 'trial' | 'active' | 'grace' | 'expired' | 'suspended'
-  validUntil: number; daysLeft: number; maxUsers: number; locked: boolean; payUrl: string; support: string; checkedAt?: number
+  validUntil: number; daysLeft: number; maxUsers: number; locked: boolean; payUrl: string; support: string; supportEmail?: string; currency?: string; price?: number; checkedAt?: number
 }
 const DAY = 86400000
 const FOREVER = 4102444800000
@@ -26,5 +27,5 @@ export async function assertNotLocked() {
   const why = lockReason(await getMeta<Subscription | null>('subscription', null))
   if (why) throw new Error(why)
 }
-export const renewHref = (s: Subscription) => s.payUrl || (s.support ? 'https://wa.me/91' + s.support.replace(/\D/g, '').slice(-10) + '?text=' + encodeURIComponent('I want to renew my Bahi subscription') : '')
-export const endsOn = (s: Subscription) => s.validUntil >= FOREVER ? 'No end date' : new Date(s.validUntil).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+export const renewHref = (s: Subscription) => s.payUrl || (s.supportEmail && s.currency === 'USD' ? 'mailto:' + s.supportEmail + '?subject=' + encodeURIComponent('Bahi subscription') : '') || (s.support ? 'https://wa.me/91' + s.support.replace(/\D/g, '').slice(-10) + '?text=' + encodeURIComponent('I want to renew my Bahi subscription') : '')
+export const endsOn = (s: Subscription) => s.validUntil >= FOREVER ? 'No end date' : new Date(s.validUntil).toLocaleDateString(region().locale, { day: 'numeric', month: 'short', year: 'numeric' })

@@ -5,7 +5,8 @@ import { audit, can } from '../lib/auth'
 import { fmtDate, money, today } from '../lib/format'
 import { useBalances, useBusiness, useParties } from '../lib/hooks'
 import { chequeList, dueList, type ChequeRow, type DueRow } from '../lib/insights'
-import { whatsappLink } from '../lib/print'
+import { canMessage, whatsappLink } from '../lib/print'
+import { region } from '../lib/region'
 import { L } from '../i18n'
 import { SplitBar } from '../charts'
 import { Empty, Icon, PageHead, Stat, Tabs, go, query, toast } from '../ui'
@@ -14,6 +15,9 @@ type Tab = 'owed' | 'cheques'
 
 /** The reminder a customer receives, in the language the owner is using. */
 export function reminderText(bizName: string, name: string, overdue: number, balance: number) {
+  if (region().freeRate) return overdue > 0
+    ? `Hi ${name}, a friendly reminder from ${bizName}: ${money(overdue)} is past due (total balance ${money(balance)}). Please send payment when you can, or let us know if you have a question. Thank you.`
+    : `Hi ${name}, a note from ${bizName}: your balance with us is ${money(balance)}. Please pay when convenient. Thank you.`
   return overdue > 0
     ? L(`Namaste ${name}, a friendly reminder from ${bizName}: ${money(overdue)} is overdue (total balance ${money(balance)}). Kindly arrange the payment. Thank you.`,
         `नमस्ते ${name} जी, ${bizName} की ओर से याद दिलाना चाहते हैं: ${money(overdue)} का भुगतान बाकी है (कुल बकाया ${money(balance)})। कृपया जल्द भुगतान कर दें। धन्यवाद।`)
@@ -41,12 +45,12 @@ export default function Collect() {
   const overdueRows = dues.filter(d => d.overdue > 0)
   const totalOwed = dues.reduce((a, d) => a + d.balance, 0)
   const totalOverdue = overdueRows.reduce((a, d) => a + d.overdue, 0)
-  const callable = overdueRows.filter(d => d.party.phone && reminded.get(d.party.id) !== t)
+  const callable = overdueRows.filter(d => canMessage(d.party) && reminded.get(d.party.id) !== t)
   const chequesIn = cheques.filter(c => c.v.type === 'receipt')
   const chequesDue = cheques.filter(c => c.group === 'overdue' || c.group === 'today')
 
   function remind(d: DueRow) {
-    window.open(whatsappLink(d.party.phone, reminderText(biz?.name ?? '', d.party.name, d.overdue, d.balance)), '_blank', 'noopener')
+    window.open(whatsappLink(d.party.phone, reminderText(biz?.name ?? '', d.party.name, d.overdue, d.balance), { email: d.party.email, subject: `Payment reminder from ${biz?.name ?? ''}` }), '_blank', 'noopener')
     void setMeta('remind:' + d.party.id, t)
   }
   function remindNext() { if (callable[0]) remind(callable[0]) }

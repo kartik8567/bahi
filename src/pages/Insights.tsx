@@ -1,3 +1,4 @@
+import { payModeLabel } from '../lib/region'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../lib/db'
 import { can } from '../lib/auth'
@@ -9,7 +10,6 @@ import { Empty, go } from '../ui'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const MODE_LABEL: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank', cheque: 'Cheque', card: 'Card' }
 
 /** Pictures of the business: trends, rankings and how long stock has been sitting. */
 export default function Insights() {
@@ -46,7 +46,7 @@ export default function Insights() {
   }
   const onCredit = sales.reduce((a, v) => a + Math.max(0, v.totals.total - v.paid), 0)
   const tones = ['good', 'info', 'warn', 'mute', 'mute'] as const
-  const payParts = [...modes.entries()].sort((a, b) => b[1] - a[1]).map(([m, value], i) => ({ label: MODE_LABEL[m] ?? m, value, tone: tones[Math.min(i, 4)] as 'good' | 'info' | 'warn' | 'mute' | 'bad' }))
+  const payParts = [...modes.entries()].sort((a, b) => b[1] - a[1]).map(([m, value], i) => ({ label: payModeLabel(m), value, tone: tones[Math.min(i, 4)] as 'good' | 'info' | 'warn' | 'mute' | 'bad' }))
   if (onCredit > 0) payParts.push({ label: 'Left on credit', value: onCredit, tone: 'bad' as const })
 
   const ageCols: Col[] = (age?.buckets ?? []).map(b => ({ label: b.label, value: b.items, tone: b.tone, sub: can('see_costs') ? compact(b.value) : undefined }))

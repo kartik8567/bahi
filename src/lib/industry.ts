@@ -1,10 +1,16 @@
 import type { Business, Features, Industry, Item } from './types'
 import { uid } from './db'
+import { US_PRESETS } from './industry-us'
+import type { RegionCode } from './region'
 
-/** One starter row: name, brand, HSN, GST %, unit, MRP, pack size, pack name, category */
-type Starter = [string, string, string, number, string, number, number, string, string]
+/** One starter row: name, brand, HSN, GST % (US: 1 = taxable, 0 = not), unit, MRP, pack size, pack name, category, and 1 for a service line */
+export type Starter = [string, string, string, number, string, number, number, string, string, (0 | 1)?]
 
-type Preset = {
+export type Preset = {
+  /** United States preset */
+  us?: boolean
+  /** wholesale = sells to other businesses; business = runs on its own inventory and staff */
+  kind?: 'wholesale' | 'business'
   label: string; hint: string; icon: string; features: Features; units: string[]; categories: string[]
   /** margin (%) a wholesaler typically works on: used to fill buying and wholesale rates for the starter list */
   margin: number
@@ -13,7 +19,7 @@ type Preset = {
 }
 
 // Starter lists are examples to edit, not a price list. Rates are indicative: confirm HSN and GST with your CA.
-export const INDUSTRIES: Record<Industry, Preset> = {
+const INDIA_AND_GENERAL: Record<Exclude<Industry, `us_${string}`>, Preset> = {
   pharma: {
     label: 'Pharma / medical', hint: 'Batch, expiry (FEFO), MRP, schemes like 10+1, drug licence on bills', icon: '💊',
     features: { batches: true, expiry: true, freeQty: true, mrp: true, drugLicence: true },
@@ -148,9 +154,26 @@ export const INDUSTRIES: Record<Industry, Preset> = {
   },
 }
 
+export const INDUSTRIES: Record<Industry, Preset> = { ...INDIA_AND_GENERAL, ...US_PRESETS }
+
+/** The industries to offer a shop in this country: the US ones in the US, the rest elsewhere. */
+export function industriesFor(code: RegionCode | undefined): Industry[] {
+  const us = code === 'US'
+  return (Object.keys(INDUSTRIES) as Industry[]).filter(k => !!INDUSTRIES[k].us === us)
+}
+
 /** Item records for the starter list of an industry. Buying rate = MRP less GST less the usual trade margin. */
-export function starterItems(industry: Industry, features: Features): Item[] {
+export function starterItems(industry: Industry, features: Features, taxRate = 0): Item[] {
   const p = INDUSTRIES[industry]
+  if (p.us) {
+    // price is what the shop sells it for; the buying price is that less the usual margin. A service has no buying price and no stock.
+    return p.catalog.map(([name, company, , taxable, unit, price, pack, packName, category, svc]) => ({
+      id: uid('i'), updatedAt: 0, deviceId: '', name, sku: '', barcode: '', hsn: '', gstRate: taxable ? taxRate : 0, taxable: !!taxable, unit, company, category,
+      mrp: 0, purchaseRate: svc ? 0 : Math.round(price * (1 - p.margin / 100) * 100) / 100, saleRate: price, wholesaleRate: price,
+      reorderLevel: svc ? 0 : pack > 1 ? pack * 2 : 10, rack: '', trackBatch: !svc && features.batches,
+      ...(pack > 1 ? { packSize: pack, packUnit: packName } : {}), ...(svc ? { service: true } : {}),
+    }))
+  }
   return p.catalog.map(([name, company, hsn, gst, unit, mrp, pack, packName, category]) => {
     const net = mrp / (1 + gst / 100)
     const purchase = Math.round(net * (1 - p.margin / 100) * 100) / 100

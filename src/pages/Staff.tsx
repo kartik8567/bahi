@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { region } from '../lib/region'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveRecord } from '../lib/db'
 import {
@@ -20,7 +21,7 @@ function pinError(pin: string, again: string) {
 }
 
 // ---------- login ----------
-function PinPad({ value, onChange, onEnter }: { value: string; onChange: (v: string) => void; onEnter: () => void }) {
+export function PinPad({ value, onChange, onEnter }: { value: string; onChange: (v: string) => void; onEnter: () => void }) {
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '→']
   return (
     <div className="pinpad">
@@ -246,7 +247,7 @@ export function StaffSection() {
             <td className="l"><b>{u.name}</b>{u.id === me?.id && <span className="tag">You</span>}{u.phone && <div className="muted small">{u.phone}</div>}</td>
             <td className="l">{ROLES[u.role].label}{u.perms.slice().sort().join() !== ROLES[u.role].perms.slice().sort().join() && <span className="muted small"> (adjusted)</span>}</td>
             <td className="r num hide-sm">{u.maxDiscPct >= 100 ? 'No limit' : u.maxDiscPct + '%'}</td>
-            <td className="l hide-sm">{lastLogin.get(u.id) ? new Date(lastLogin.get(u.id)!).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : <span className="muted">Never</span>}</td>
+            <td className="l hide-sm">{lastLogin.get(u.id) ? new Date(lastLogin.get(u.id)!).toLocaleString(region().locale, { dateStyle: 'medium', timeStyle: 'short' }) : <span className="muted">Never</span>}</td>
             <td className="l">{u.active ? <span className="tag good">Active</span> : <span className="tag">Off</span>}</td>
           </tr>
         ))}</tbody>
@@ -305,7 +306,7 @@ function ActivityLog() {
           <thead><tr><th className="l">When</th><th className="l">Who</th><th className="l">What</th><th className="l">Detail</th></tr></thead>
           <tbody>{shown.map(a => (
             <tr key={a.id} className={a.action.startsWith('bill') ? 'click' : ''} onClick={() => a.action.startsWith('bill') && open(a.ref)}>
-              <td className="l small">{new Date(a.at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}</td>
+              <td className="l small">{new Date(a.at).toLocaleString(region().locale, { dateStyle: 'short', timeStyle: 'short' })}</td>
               <td className="l">{a.userName || 'Owner'}</td>
               <td className={'l ' + (/cancel|failed|override/.test(a.action) ? 'bad-t' : a.action === 'bill.edit' ? 'warn-t' : '')}>{ACTIONS[a.action] ?? a.action} <span className="mono">{a.ref}</span></td>
               <td className="l small">{a.detail}</td>

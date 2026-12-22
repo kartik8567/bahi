@@ -82,10 +82,19 @@ One server hosts many shops. Each shop has a plan and a "valid until" date; you 
 - **Admin page** (`/admin`): customers, plan, status, last used, record count; record a payment (extends from the current end date), edit plan or date, suspend, issue a new key, add a customer yourself; payments list; monthly revenue estimate.
 - **When a plan ends:** a few days of grace (`GRACE_DAYS`, default 3), then the server stops accepting new records. The shop can still open the app, view and export everything. The app shows a banner and refuses new bills until the date is extended, and unlocks by itself at the next sync.
 - **Offline:** the app never stops working because of the network. A device that has not reached the server for 10 days after the plan's end date asks to connect once.
+- **Dollar shops:** a shop that signs up from the US setup is billed in dollars (`usd` prices in `PLANS`). `PAY_URL_USD` (a Stripe Payment Link), `SUPPORT_EMAIL` and `STRIPE_WEBHOOK_SECRET` turn on `POST /api/pay/stripe`; rupee shops keep using `PAY_URL` and Razorpay. Details in [docs/US-EDITION.md](docs/US-EDITION.md).
 - **Money:** `RAZORPAY_WEBHOOK_SECRET` turns on `POST /api/pay/webhook` (signature checked, each payment counted once). A captured payment whose notes contain `shop` (the shop ID), `plan` and `months` extends that shop. `PAY_URL` is the renewal link shown in the app (the shop ID is appended as `?shop=`). Until you have wired a payment link that sends those notes, use **Record payment** in the admin page.
 - **Admin key:** set `ADMIN_KEY`, or one is created on first start and printed once. `node server/server.mjs --show-admin-key` prints it again.
 - Other settings: `SUPPORT_PHONE` (WhatsApp number shown on the renew banner), `TRIAL_DAYS`.
 - **Limit to know:** the lock in the app can be bypassed by someone technical on their own device. The server-side stop (no sync, no backup, no second device) is the part that cannot.
+
+## One app, several countries
+
+The setup wizard asks for a country: **India** (GST, e-invoice, e-way bill, GSTR-1), the **United States**, the **United Kingdom**, **Ireland**, **Germany**, **France**, the **Netherlands**, **Spain** and **Italy**. The country sets the currency, number and date formats, tax name and rates, the tax-ID label and the invoice layout, and hides the features that exist only in India. Outside India there is one tax (VAT or sales tax), and the Reports tab has Xero and QuickBooks CSV exports instead of GSTR-1. The country is fixed once billing starts.
+
+**The United States edition goes much further** (resale certificates, per-customer sales tax, Net 30 and 2/10 terms, a PIN time clock, overtime timesheets, schedules, US wording): see [docs/US-EDITION.md](docs/US-EDITION.md) for what it does, what it deliberately does not do, and how to bill US shops in dollars with Stripe.
+
+The tax rates, taxability flags, starter item lists and CSV column names for every country other than India are examples written from general knowledge. Check them with an accountant before real use.
 
 ## One app, many kinds of wholesaler
 
@@ -114,7 +123,8 @@ The bill-maths test runs 5,000 random bills and checks that CGST/SGST on the bil
 - **E-invoice / e-way bill are file-based.** Bahi makes the upload files and reads the results; it does not call the IRP or EWB APIs directly, because that needs a GSP/ERP API licence and the taxpayer's API credentials. A GSP connector on the sync server is the next step. The JSON layouts follow the published v1.1 e-invoice schema and common e-way bill bulk samples, and have not yet been accepted by the live portals: test a few with the IRP/EWB sandbox before relying on them. State-specific intra-state e-way bill limits are not modelled (₹50,000 is used everywhere).
 - **Staff logins are enforced on the device, not the server.** Screens and the core save and cancel functions check permissions, but the sync server still trusts the shared shop key. Someone with developer tools on an unlocked device could read local data or bypass the checks. A short PIN's hash can also be brute-forced by anyone who copies the database. What the server does guarantee: activity-log rows can't be changed once synced, so tampering after the fact is visible from any other device. Next step: per-user server tokens, so the server itself rejects changes a role isn't allowed to make.
 - **Not built yet:** post-dated-cheque reminders, and route maps or optimisation (route order is set by hand; location is a single point per visit, not tracking).
-- **Accountant handoff:** there is no Tally XML export yet; the Excel and GSTR-1 exports are what the accountant works from.
+- **Accountant handoff:** there is no Tally XML export yet; the Excel and GSTR-1 exports are what the accountant works from. Outside India the exports are Xero and QuickBooks CSV files, with no live sync, and their column layout should be test-imported once.
+- **United States:** not payroll (hours and an overtime estimate only), not a sales-tax engine (no address lookup, no city or county split, no returns), no card or ACH processing, no EDI, one stock location per business. See [docs/US-EDITION.md](docs/US-EDITION.md).
 - **Server security:** `/api/shops` creates shops without sign-up. Add proper accounts, rate limiting and HTTPS before exposing it publicly.
 - **Browser storage:** this can still be cleared by the user. Keep the weekly backup habit, or wrap the app in Capacitor or Tauri (real SQLite) for a native build.
 - **Compliance:** confirm GST thresholds and the pharma invoice fields with a CA before using this for real filing (see `docs/RESEARCH.md`).

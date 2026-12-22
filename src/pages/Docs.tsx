@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../lib/db'
 import { addDays, fmtDate, fmtExpiry, money, qty as fq, sym, today } from '../lib/format'
-import { region } from '../lib/region'
+import { payModes, region } from '../lib/region'
 import { useBalances, useBusiness, useParties } from '../lib/hooks'
 import { cancelVoucher, newVoucher, openBills, peekNumber, saveVoucher, TYPE_PERM, VT } from '../lib/post'
-import { invoiceHtml, printVoucher, whatsappLink } from '../lib/print'
-import type { Entry, Party, PayMode, Voucher, VoucherType } from '../lib/types'
+import { canMessage, invoiceHtml, printVoucher, whatsappLink } from '../lib/print'
+import type { Entry, Party, Voucher, VoucherType } from '../lib/types'
 import { Empty, Field, Icon, Missing, PageHead, Picker, Stat, Tabs, go, numIn, query, toast } from '../ui'
 import { PartyEditor, VoucherTable } from './Parties'
 import { EDocsPanel } from './EDocs'
@@ -14,7 +14,6 @@ import { hasIrn } from '../lib/gstdocs'
 import { can, useSession } from '../lib/auth'
 import { logVisit } from '../lib/orders'
 
-const MODES: [PayMode, string][] = [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank / NEFT'], ['cheque', 'Cheque'], ['card', 'Card']]
 const EXPENSES = ['Rent', 'Salary & wages', 'Delivery & fuel', 'Electricity', 'Phone & internet', 'Packing material', 'Bank charges', 'Repairs', 'Tea & refreshments', 'Other']
 
 export function MoneyForm({ type }: { type: 'receipt' | 'payment' | 'expense' }) {
@@ -85,7 +84,7 @@ export function MoneyForm({ type }: { type: 'receipt' | 'payment' | 'expense' })
           </Field>
           <Field label="Date"><input type="date" value={v.date} max={today()} onChange={e => set({ date: e.target.value })} /></Field>
           <Field label="Mode" span={3}>
-            <div className="seg">{MODES.map(([m, l]) => <button key={m} className={v.mode === m ? 'on' : ''} onClick={() => set({ mode: m })}>{l}</button>)}</div>
+            <div className="seg">{payModes().map(([m, l]) => <button key={m} className={v.mode === m ? 'on' : ''} onClick={() => set({ mode: m })}>{l}</button>)}</div>
           </Field>
           {v.mode !== 'cash' && <Field label={v.mode === 'cheque' ? 'Cheque no. / bank' : 'Reference / UTR'} span={2}><input value={v.ref} onChange={e => set({ ref: e.target.value })} /></Field>}
           {v.mode === 'cheque' && <Field label="Cheque date" hint="Future date = post-dated (PDC)"><input type="date" value={v.chequeDate} onChange={e => set({ chequeDate: e.target.value })} /></Field>}
@@ -134,7 +133,7 @@ export function VoucherView({ id }: { id: string }) {
           v.createdBy && 'by ' + v.createdBy, v.editedBy && 'edited by ' + v.editedBy, v.cancelledBy && 'cancelled by ' + v.cancelledBy].filter(Boolean).join(' · ')}
         actions={<>
           <button className="btn" onClick={() => printVoucher(v)}><Icon name="print" /> Print</button>
-          {party?.phone && <a className="btn" target="_blank" rel="noreferrer" href={whatsappLink(party.phone, share)}><Icon name="share" /> WhatsApp</a>}
+          {canMessage(party) && <a className="btn" target="_blank" rel="noreferrer" href={whatsappLink(party!.phone, share, { email: party!.email, subject: `${v.type === 'sale' && region().freeRate ? 'Invoice' : VT[v.type].label} ${v.no} from ${biz?.name ?? ''}` })}><Icon name="share" /> {region().freeRate ? (party!.email ? 'Email' : 'Text') : 'WhatsApp'}</a>}
           {v.status === 'final' && trade && !hasIrn(v) && can('edit_bills') && <button className="btn" onClick={() => go('edit/' + v.id)}><Icon name="edit" /> Edit</button>}
           {trade && can(TYPE_PERM[v.type]) && <button className="btn" onClick={duplicate}>Duplicate</button>}
           {v.status === 'final' && can('edit_bills') && (confirm
@@ -160,7 +159,7 @@ export function VoucherView({ id }: { id: string }) {
             ))}</tbody>
           </table></div>
           <div className="stats">
-            <Stat label="Taxable value" value={money(v.totals.taxable)} />
+            <Stat label={region().freeRate ? 'Subtotal' : 'Taxable value'} value={money(v.totals.taxable)} />
             <Stat label={region().split ? (v.interState ? 'IGST' : 'CGST + SGST') : region().taxName} value={money(v.totals.cgst + v.totals.sgst + v.totals.igst)} />
             <Stat label="Bill total" value={money(v.totals.total)} />
             <Stat label="Paid at billing" value={money(v.paid)} sub={v.paid ? v.mode + (v.ref ? ' · ' + v.ref : '') : 'On credit'} tone={v.paid >= v.totals.total ? 'good' : 'warn'} />

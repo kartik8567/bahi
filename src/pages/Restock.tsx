@@ -5,6 +5,7 @@ import { money, qty as fq } from '../lib/format'
 import { useBusiness, useItems, useParties, useStockByItem } from '../lib/hooks'
 import { restockPlan, RESTOCK_COVER, RESTOCK_WINDOW, type RestockRow } from '../lib/insights'
 import { whatsappLink } from '../lib/print'
+import { region } from '../lib/region'
 import { L } from '../i18n'
 import { Meter } from '../charts'
 import { Empty, Icon, PageHead, Stat, go, numIn } from '../ui'
@@ -47,9 +48,10 @@ export default function Restock() {
     go('new/purchase?restock=1')
   }
   function share(g: { id: string; rows: RestockRow[] }) {
-    const phone = parties.find(p => p.id === g.id)?.phone ?? ''
+    const sup = parties.find(p => p.id === g.id)
+    const phone = sup?.phone ?? ''
     const text = orderText(biz?.name ?? '', pick(g.rows).map(r => ({ name: r.item.name, qty: q(r), unit: r.item.unit })))
-    window.open(phone ? whatsappLink(phone, text) : 'https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener')
+    window.open(phone || (region().freeRate && sup?.email) ? whatsappLink(phone, text, { email: sup?.email, subject: `Order from ${biz?.name ?? ''}` }) : 'https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener')
   }
 
   return (
@@ -59,7 +61,7 @@ export default function Restock() {
         <Stat label="Items to order" value={String(plan.length)} sub={plan.length ? 'Running low or below reorder level' : 'Stock looks fine'} tone={plan.length ? 'warn' : 'good'} />
         <Stat label="Already out" value={String(out)} sub={out ? 'Sales are being missed' : 'None'} tone={out ? 'bad' : 'good'} />
         <Stat label="Suppliers" value={String(groups.filter(g => g.id !== '-').length)} sub="Usual supplier of each item" />
-        {can('see_costs') && <Stat label="Approx. cost" value={money(plan.reduce((a, r) => a + q(r) * r.lastCost, 0))} sub="At last purchase rates, before GST" />}
+        {can('see_costs') && <Stat label="Approx. cost" value={money(plan.reduce((a, r) => a + q(r) * r.lastCost, 0))} sub={`At last purchase rates, before ${region().freeRate ? 'sales tax' : region().taxName}`} />}
       </div>
 
       {plan.length === 0 && <Empty title="Nothing to order right now"><p>When an item sells fast and its stock will not last about 10 days, or falls to its reorder level, it appears here with a suggested quantity.</p></Empty>}
@@ -69,7 +71,7 @@ export default function Restock() {
           <div className="panel-head">
             <div><h3>{g.name}</h3><span className="muted small">{g.rows.length} {g.rows.length === 1 ? 'item' : 'items'}{can('see_costs') && estimate(pick(g.rows)) > 0 ? ' · about ' + money(estimate(pick(g.rows))) : ''}</span></div>
             <div className="row gap">
-              <button className="btn sm" disabled={!pick(g.rows).length} onClick={() => share(g)}><Icon name="share" size={15} /> Send on WhatsApp</button>
+              <button className="btn sm" disabled={!pick(g.rows).length} onClick={() => share(g)}><Icon name="share" size={15} /> {region().freeRate ? 'Email or text order' : 'Send on WhatsApp'}</button>
               {can('buy') && <button className="btn sm primary" disabled={!pick(g.rows).length} onClick={() => buy(g)}><Icon name="cart" size={15} /> Make purchase entry</button>}
             </div>
           </div>

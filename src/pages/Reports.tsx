@@ -12,6 +12,8 @@ import { can } from '../lib/auth'
 import { SplitBar } from '../charts'
 import { Empty, Icon, PageHead, Stat, Tabs, go, query, toast } from '../ui'
 import { region } from '../lib/region'
+import { CERT_TEXT, exemptKindLabel, salesTaxCsv, salesTaxReport } from '../lib/ustax'
+import { usState } from '../lib/us'
 
 type Tab = 'sales' | 'charts' | 'edocs' | 'outstanding' | 'expiry' | 'profit'
 
@@ -29,7 +31,7 @@ export default function Reports() {
     <div>
       <PageHead title="Reports" sub={`${region().taxName}, charts, collections, expiry and profit`} />
       <div className="toolbar">
-        <Tabs value={tab} onChange={setTab} tabs={([['sales', `Sales & ${region().taxName}`], ['charts', 'Charts'], ['edocs', 'E-invoice & e-way'], ['outstanding', 'Outstanding'], ['expiry', 'Expiry & returns'], ['profit', 'Profit']] as [Tab, string][]).filter(([t]) => (t !== 'expiry' || biz?.features.expiry) && (t !== 'edocs' || (can('edocs') && region().indiaDocs)) && (t !== 'profit' || can('see_costs')))} />
+        <Tabs value={tab} onChange={setTab} tabs={([['sales', region().freeRate ? 'Sales & tax' : `Sales & ${region().taxName}`], ['charts', 'Charts'], ['edocs', 'E-invoice & e-way'], ['outstanding', 'Outstanding'], ['expiry', 'Expiry & returns'], ['profit', 'Profit']] as [Tab, string][]).filter(([t]) => (t !== 'expiry' || biz?.features.expiry) && (t !== 'edocs' || (can('edocs') && region().indiaDocs)) && (t !== 'profit' || can('see_costs')))} />
         {(tab === 'sales' || tab === 'edocs' || tab === 'profit') && (
           <div className="row gap wrap">
             <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From" />
@@ -39,7 +41,7 @@ export default function Reports() {
           </div>
         )}
       </div>
-      {tab === 'sales' && <SalesGst from={from} to={to} />}
+      {tab === 'sales' && (region().freeRate ? <SalesTaxUs from={from} to={to} /> : <SalesGst from={from} to={to} />)}
       {tab === 'charts' && <Insights />}
       {tab === 'edocs' && can('edocs') && <EDocsReport from={from} to={to} />}
       {tab === 'outstanding' && <Outstanding />}
@@ -250,6 +252,83 @@ function Profit({ from, to }: { from: string; to: string }) {
         <div className="card table-wrap"><table className="list"><tbody>{data.byCat.map(([c, a]) => <tr key={c}><td className="l">{c}</td><td className="r num">{money(a)}</td></tr>)}</tbody></table></div>
       </>}
       <p className="muted small">Window: {fmtDate(from)} to {fmtDate(to)} ({days} days). Costs use each batch's purchase rate including free goods. Last refresh {fmtDate(addDays(today(), 0))}.</p>
+    </>
+  )
+}
+
+const CERT_CHIP: Record<string, string> = { ok: 'info', expiring: 'warn', expired: 'bad', missing: 'bad' }
+
+/** United States: what was sold, what was taxed, what was sold tax-free and on whose certificate. A guide for the sales tax return, not the return. */
+function SalesTaxUs({ from, to }: { from: string; to: string }) {
+  const vouchers = useLiveQuery(() => db.vouchers.where('date').between(from, to, true, true).toArray(), [from, to]) ?? []
+  const parties = useLiveQuery(() => db.parties.toArray(), []) ?? []
+  const biz = useBusiness()
+  const r = salesTaxReport(vouchers, parties, from, to)
+  const home = biz?.stateCode ?? ''
+  const states = [...new Set(vouchers.filter(v => v.type === 'sale' || v.type === 'sale_return').map(v => v.placeOfSupply || home))].sort()
+  const byState = states.map(code => ({ code, r: salesTaxReport(vouchers.filter(v => (v.placeOfSupply || home) === code), parties, from, to) })).filter(x => x.r.gross !== 0)
+  const bad = r.exemptBy.filter(x => x.status !== 'ok')
+  const sales = vouchers.filter(v => v.type === 'sale' && v.status === 'final' && !v.deleted).sort((a, b) => a.date.localeCompare(b.date))
+  function csv() {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + salesTaxCsv(r, from, to)], { type: 'text/csv' }))
+    a.download = `sales-tax-${from}-to-${to}.csv`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+  }
+  return (
+    <>
+      <div className="stats">
+        <Stat label="Sales before tax" value={money(r.gross)} sub={`${r.invoices} invoices, net of credit memos`} />
+        <Stat label="Taxable sales" value={money(r.taxable)} sub={`Tax collected ${money(r.tax)}`} />
+        <Stat label="Sold tax-free (exempt)" value={money(r.exempt)} sub={`${r.exemptBy.length} customers on a certificate`} tone={bad.length ? 'bad' : undefined} />
+        <Stat label="Non-taxable items" value={money(r.nonTaxable)} sub="Items you do not charge tax on" />
+      </div>
+      {bad.length > 0 && <div className="banner bad"><Icon name="alert" /> {bad.length} exempt customer{bad.length > 1 ? 's' : ''} without a valid certificate: {bad.map(x => x.name).join(', ')}. Sales to them tax-free may be disallowed in an audit.</div>}
+      <div className="row gap wrap">
+        <button className="btn primary" onClick={csv}><Icon name="download" /> Sales tax summary CSV</button>
+        {(['quickbooks', 'xero'] as const).map(f => (
+          <button key={f} className="btn" onClick={async () => { const n = await exportSalesCsv(from, to, f); toast(n ? `${n} invoice${n > 1 ? 's' : ''} exported. Map the account and tax columns when you import.` : 'No invoices in this period', n ? undefined : 'bad') }}><Icon name="download" /> {f === 'xero' ? 'Xero' : 'QuickBooks'} CSV</button>
+        ))}
+        <span className="muted small">A guide for your sales tax return, not the return. Your state asks for these totals, and some also want them split by city or county, which Bahi does not do.</span>
+      </div>
+      <h3 className="sec">Tax by rate</h3>
+      <div className="card table-wrap"><table className="list">
+        <thead><tr><th className="l">Rate</th><th className="r">Taxable sales</th><th className="r">Tax collected</th></tr></thead>
+        <tbody>{r.byRate.length === 0 ? <tr><td className="l muted" colSpan={3}>No taxable sales in this period</td></tr> : r.byRate.map(x => <tr key={x.rate}><td className="l">{x.rate}%</td><td className="r num">{money(x.taxable)}</td><td className="r num">{money(x.tax)}</td></tr>)}</tbody>
+      </table></div>
+      {byState.length > 1 && <>
+        <h3 className="sec">By delivery state</h3>
+        <div className="card table-wrap"><table className="list">
+          <thead><tr><th className="l">State</th><th className="r">Sales</th><th className="r">Taxable</th><th className="r">Exempt</th><th className="r">Tax</th></tr></thead>
+          <tbody>{byState.map(x => <tr key={x.code}><td className="l">{x.code} · {usState(x.code)?.name ?? x.code}{x.code !== home ? <span className="chip" style={{ marginLeft: 6 }}>out of state</span> : null}</td><td className="r num">{money(x.r.gross)}</td><td className="r num">{money(x.r.taxable)}</td><td className="r num">{money(x.r.exempt)}</td><td className="r num">{money(x.r.tax)}</td></tr>)}</tbody>
+        </table></div>
+        <p className="muted small">Selling into another state can create a sales tax duty there once you pass its sales threshold. Ask your accountant; Bahi does not track thresholds.</p>
+      </>}
+      <h3 className="sec">Exempt and resale customers</h3>
+      {r.exemptBy.length === 0 ? <Empty title="No tax-free sales in this period" /> : (
+        <div className="card table-wrap"><table className="list">
+          <thead><tr><th className="l">Customer</th><th className="l">Reason</th><th className="l">Certificate</th><th className="l">State</th><th className="r">Exempt sales</th><th className="l">Status</th></tr></thead>
+          <tbody>{r.exemptBy.map(x => (
+            <tr key={x.partyId || x.name} className={x.partyId ? 'click' : ''} onClick={() => x.partyId && go('party/' + x.partyId)}>
+              <td className="l"><b>{x.name}</b></td><td className="l">{exemptKindLabel(x.kind)}</td><td className="l mono">{x.cert || 'none on file'}</td><td className="l">{x.state}</td>
+              <td className="r num">{money(x.amount)}</td><td className="l"><span className={'chip ' + CERT_CHIP[x.status]}>{CERT_TEXT[x.status]}</span></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      <h3 className="sec">Sales register</h3>
+      {sales.length === 0 ? <Empty title="No sales in this period" /> : (
+        <div className="card table-wrap"><table className="list">
+          <thead><tr><th className="l">Date</th><th className="l">Invoice</th><th className="l">Customer</th><th className="r">Subtotal</th><th className="r hide-sm">Sales tax</th><th className="r">Total</th></tr></thead>
+          <tbody>{sales.map(v => (
+            <tr key={v.id} className="click" onClick={() => go('voucher/' + v.id)}>
+              <td className="l">{fmtDate(v.date)}</td><td className="l mono">{v.no}</td><td className="l">{v.partyName}{v.taxExempt && <span className="chip info" style={{ marginLeft: 6 }}>exempt</span>}</td>
+              <td className="r num">{money(v.totals.taxable)}</td><td className="r num hide-sm">{money(v.totals.igst)}</td><td className="r num"><b>{money(v.totals.total)}</b></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
     </>
   )
 }

@@ -31,6 +31,7 @@ export const PERMS: [Perm, string][] = [
   ['edocs', 'Make e-invoices and e-way bills'],
   ['orders', 'Take orders and log visits on a route'],
   ['routes', 'Plan routes, see all orders and visit reports'],
+  ['team', 'Manage employees, pay rates, timesheets and the schedule'],
   ['data', 'Import, export, back up and restore data'],
   ['settings', 'Change business settings and sync'],
   ['users', 'Manage staff, roles and see the activity log'],
@@ -79,6 +80,8 @@ async function matches(secret: string, hash: string, salt: string) {
   for (let i = 0; i < Math.min(h.length, hash.length); i++) diff |= h.charCodeAt(i) ^ hash.charCodeAt(i)
   return diff === 0
 }
+/** Does this PIN match the stored hash? (constant-time compare) */
+export const verifySecret = (secret: string, hash: string, salt: string) => matches(secret, hash, salt)
 export const validPin = (pin: string) => /^\d{4,8}$/.test(pin)
 const WEAK = new Set(['0000', '1111', '1234', '4321', '123456', '000000', '111111', '654321', '12345678'])
 export const weakPin = (pin: string) => WEAK.has(pin) || /^(\d)\1+$/.test(pin)

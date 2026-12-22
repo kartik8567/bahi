@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { db, getMeta, requestPersistence, saveRecord, setMeta } from '../lib/db'
 import { STATES, validGstin } from '../lib/format'
-import { REGIONS, REGION_LIST, setRegion, type RegionCode } from '../lib/region'
-import { INDUSTRIES, defaultBusiness, starterItems } from '../lib/industry'
+import { REGIONS, REGION_LIST, region, setRegion, type RegionCode } from '../lib/region'
+import { INDUSTRIES, defaultBusiness, industriesFor, starterItems } from '../lib/industry'
+import { OT_RULES, US_STATES, fmtPhoneUS, otRuleFor, startingRate, usState, validZip } from '../lib/us'
+import { loadUsDemo } from '../lib/seed-us'
 import { useBusiness } from '../lib/hooks'
 import { backupJson, downloadTemplate, exportEverything, importWorkbook, lastBackupAt, removeUnusedItems, restoreJson } from '../lib/io'
 import { rebuildAll } from '../lib/post'
@@ -25,23 +27,42 @@ export function BusinessForm({ initial, onSaved, compact }: { initial: Business;
   const [starter, setStarter] = useState(true)
   const [cloud, setCloud] = useState(HOSTED)
   const set = (p: Partial<Business>) => setB(x => ({ ...x, ...p }))
+  const US = rg.code === 'US'
   const setIndustry = (i: Industry) => set({ industry: i, features: { ...INDUSTRIES[i].features } })
+  /** New country: offer that country's kinds of business, and forget details that only made sense in the old one. */
+  function setCountry(c: RegionCode) {
+    const ind: Industry = c === 'US' ? 'us_general' : 'general'
+    set({ region: c, stateCode: c === 'IN' ? '05' : '', gstin: '', industry: ind, features: { ...INDUSTRIES[ind].features }, taxRate: undefined, otRule: undefined })
+  }
+  function setUsState(code: string) {
+    const was = startingRate(b.stateCode)
+    set({ stateCode: code, taxRate: b.taxRate === undefined || b.taxRate === was ? startingRate(code) : b.taxRate, otRule: otRuleFor(code) })
+  }
   const toggle = (k: keyof Features) => set({ features: { ...b.features, [k]: !b.features[k] } })
   async function save() {
     if (!b.name.trim()) { document.querySelector<HTMLInputElement>('input[data-biz-name]')?.focus(); return toast('Business name is required', 'bad') }
     if (IN && !validGstin(b.gstin)) return toast('GSTIN looks wrong', 'bad')
     if (IN && b.pincode && !/^[1-9]\d{5}$/.test(b.pincode)) return toast('PIN code must be 6 digits', 'bad')
     if (IN && b.einvoice && !b.gstin) return toast('E-invoicing needs your GSTIN', 'bad')
+    if (US && !validZip(b.pincode ?? '')) return toast('ZIP code should be 5 digits (or 5+4)', 'bad')
+    if (US && b.taxRate !== undefined && !(b.taxRate >= 0 && b.taxRate <= 20)) return toast('Sales tax rate should be between 0 and 20%', 'bad')
     await saveRecord('business', { ...b, gstin: b.gstin.trim().toUpperCase() })
     if (initial.updatedAt) await audit('settings.change', 'Business details', '')
     toast('Business details saved')
-    onSaved?.({ starter: starter && IN && !initial.updatedAt, cloud })
+    onSaved?.({ starter: starter && (IN || US) && !initial.updatedAt, cloud })
   }
   return (
     <div>
-      <h3 className="sec tight">What do you sell?</h3>
+      <div className="form-grid">
+        <Field label="Country" span={2} hint={initial.updatedAt ? 'The country is fixed once you start billing, because it sets the currency and tax.' : rg.note || undefined}>
+          <select disabled={!!initial.updatedAt} value={rg.code} onChange={e => setCountry(e.target.value as RegionCode)}>
+            {REGION_LIST.map(r => <option key={r.code} value={r.code}>{r.name} · {r.symbol} · {r.taxName}</option>)}
+          </select>
+        </Field>
+      </div>
+      <h3 className="sec tight">{US ? 'What kind of business is it?' : 'What do you sell?'}</h3>
       <div className="industry-grid">
-        {(Object.keys(INDUSTRIES) as Industry[]).map(k => (
+        {industriesFor(rg.code).map(k => (
           <button key={k} className={'industry' + (b.industry === k ? ' on' : '')} onClick={() => setIndustry(k)}>
             <span className="ind-ico" aria-hidden>{INDUSTRIES[k].icon}</span><b>{INDUSTRIES[k].label}</b><span>{INDUSTRIES[k].hint}</span>
           </button>
@@ -49,25 +70,26 @@ export function BusinessForm({ initial, onSaved, compact }: { initial: Business;
       </div>
       {!compact && (
         <div className="feature-row">
-          {([['batches', 'Batch-wise stock'], ['expiry', 'Expiry dates'], ['freeQty', 'Free qty / schemes'], ['mrp', 'MRP'], ['drugLicence', 'Drug licence on bills']] as [keyof Features, string][]).map(([k, l]) => (
+          {([['batches', US ? 'Lot numbers' : 'Batch-wise stock'], ['expiry', US ? 'Best-by / expiry dates' : 'Expiry dates'], ['freeQty', US ? 'Free goods / promos' : 'Free qty / schemes'], ['mrp', US ? 'MSRP / list price' : 'MRP'], ['drugLicence', 'Drug licence on bills']] as [keyof Features, string][]).filter(([k]) => !(US && k === 'drugLicence')).map(([k, l]) => (
             <label key={k} className="check"><input type="checkbox" checked={b.features[k]} onChange={() => toggle(k)} /> {l}</label>
           ))}
         </div>
       )}
       <div className="form-grid">
-        <Field label="Country" span={2} hint={initial.updatedAt ? 'The country is fixed once you start billing, because it sets the currency and tax.' : rg.note || undefined}>
-          <select disabled={!!initial.updatedAt} value={rg.code} onChange={e => { const c = e.target.value as RegionCode; set({ region: c, stateCode: c === 'IN' ? '05' : '', gstin: '' }) }}>
-            {REGION_LIST.map(r => <option key={r.code} value={r.code}>{r.name} · {r.symbol} · {r.taxName}</option>)}
-          </select>
-        </Field>
         <Field label="Business name" span={2}><input data-biz-name aria-invalid={false} value={b.name} onChange={e => set({ name: e.target.value })} placeholder="As printed on your bills" /></Field>
-        <Field label="Phone"><input value={b.phone} onChange={e => set({ phone: e.target.value })} /></Field>
+        <Field label="Phone"><input value={b.phone} onChange={e => set({ phone: e.target.value })} onBlur={() => US && set({ phone: fmtPhoneUS(b.phone) })} /></Field>
+        {US && <Field label="State" hint={usState(b.stateCode) ? `State rate ${usState(b.stateCode)!.rate}% · local add-on averages ${usState(b.stateCode)!.avgLocal}%` : 'Pick the state you ship from'}>
+          <select value={b.stateCode} onChange={e => setUsState(e.target.value)}><option value="">Select state…</option>{US_STATES.map(s => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select>
+        </Field>}
+        {US && <Field label="Sales tax rate (%)" hint="Your usual combined rate (state + city / county). Customers can have their own.">
+          <input type="number" step="any" min={0} max={20} value={b.taxRate ?? ''} placeholder="0" onChange={e => set({ taxRate: e.target.value === '' ? undefined : Number(e.target.value) })} />
+        </Field>}
         {IN && <Field label="State">
           <select value={b.stateCode} onChange={e => set({ stateCode: e.target.value })}>{STATES.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select>
         </Field>}
         <Field label={rg.taxIdLabel} hint={!IN || validGstin(b.gstin) ? rg.taxIdHint : <span className="bad-t">Not a valid GSTIN: check every character (15 in total)</span>}><input aria-invalid={IN && !validGstin(b.gstin)} value={b.gstin} onChange={e => { const g = e.target.value.toUpperCase(); set({ gstin: g, ...(IN && validGstin(g) && g && STATES.some(([c]) => c === g.slice(0, 2)) ? { stateCode: g.slice(0, 2) } : {}) }) }} /></Field>
         {b.features.drugLicence && <Field label="Drug licence nos." span={2}><input value={b.dlNo} onChange={e => set({ dlNo: e.target.value })} placeholder="20B: … , 21B: …" /></Field>}
-        <Field label="Default credit days"><input type="number" value={b.defaultCreditDays} onChange={e => set({ defaultCreditDays: Number(e.target.value) || 0 })} /></Field>
+        <Field label={US ? 'Default payment terms (net days)' : 'Default credit days'} hint={US ? '30 = Net 30, 0 = due on receipt' : undefined}><input type="number" value={b.defaultCreditDays} onChange={e => set({ defaultCreditDays: Number(e.target.value) || 0 })} /></Field>
         <Field label="Address" span={2}><input value={b.address} onChange={e => set({ address: e.target.value })} /></Field>
         <Field label="City / town"><input value={b.city ?? ''} onChange={e => set({ city: e.target.value })} /></Field>
         <Field label={rg.postcodeLabel}><input inputMode={IN ? 'numeric' : 'text'} maxLength={IN ? 6 : 10} value={b.pincode ?? ''} onChange={e => set({ pincode: IN ? e.target.value.replace(/\D/g, '') : e.target.value })} /></Field>
@@ -77,15 +99,19 @@ export function BusinessForm({ initial, onSaved, compact }: { initial: Business;
             <div className="hint">Turn on if your turnover crossed ₹5 crore in any year since 2017-18. B2B bills and credit notes then need an IRN; Bahi prepares the upload file and prints the IRN and QR.</div>
           </div>}
           <Field label="Email" span={2}><input value={b.email} onChange={e => set({ email: e.target.value })} /></Field>
+          {US && <Field label="Overtime rule" span={2} hint={OT_RULES[b.otRule ?? otRuleFor(b.stateCode)].hint + '. An estimate for timesheets: your payroll provider decides.'}>
+            <select value={b.otRule ?? otRuleFor(b.stateCode)} onChange={e => set({ otRule: e.target.value as Business['otRule'] })}>{(Object.keys(OT_RULES) as (keyof typeof OT_RULES)[]).map(k => <option key={k} value={k}>{OT_RULES[k].label}</option>)}</select>
+          </Field>}
+          {US && <Field label="Automatic unpaid meal break (minutes)" hint="Taken off shifts over 6 hours when no break was clocked. 0 = off."><input type="number" min={0} max={90} value={b.autoBreakMin ?? 0} onChange={e => set({ autoBreakMin: Number(e.target.value) || 0 })} /></Field>}
           <Field label={IN ? 'Bank / UPI details (printed on bills)' : 'Bank details (printed on bills)'} span={2}><input value={b.bankDetails} onChange={e => set({ bankDetails: e.target.value })} /></Field>
           <Field label="Terms printed on bills" span={4}><input value={b.terms} onChange={e => set({ terms: e.target.value })} /></Field>
         </>}
       </div>
       {compact && (
         <div className="setup-opts">
-          {IN && INDUSTRIES[b.industry].catalog.length > 0 && (
+          {(IN || US) && INDUSTRIES[b.industry].catalog.length > 0 && (
             <label className="check"><input type="checkbox" checked={starter} onChange={e => setStarter(e.target.checked)} />
-              <span>Start with {INDUSTRIES[b.industry].catalog.length} typical {INDUSTRIES[b.industry].label.toLowerCase()} items<small className="muted">With HSN, GST and pack sizes filled in. Edit or delete any of them. Check GST rates with your CA.</small></span></label>
+              <span>Start with {INDUSTRIES[b.industry].catalog.length} typical {INDUSTRIES[b.industry].label.toLowerCase()} items<small className="muted">{US ? 'Example items and prices to edit or delete. Whether each is taxable differs by state: check yours.' : 'With HSN, GST and pack sizes filled in. Edit or delete any of them. Check GST rates with your CA.'}</small></span></label>
           )}
           {HOSTED && <label className="check"><input type="checkbox" checked={cloud} onChange={e => setCloud(e.target.checked)} />
             <span>Back up online and use on more devices<small className="muted">Free trial, no card needed. Bahi still works with no internet.</small></span></label>}
@@ -96,12 +122,21 @@ export function BusinessForm({ initial, onSaved, compact }: { initial: Business;
   )
 }
 
+/** A fresh business: the country follows the browser's language (en-US starts in the United States), and can be changed on the form. */
+function startBusiness(): Business {
+  const lang = typeof navigator !== 'undefined' ? navigator.language : ''
+  const us = /^en-US$/i.test(lang)
+  const biz = defaultBusiness(us ? 'us_general' : 'general')
+  if (us) { biz.region = 'US'; biz.stateCode = ''; biz.terms = 'Payment due per the terms above. Late balances may be subject to a service charge. Returns need prior approval.' }
+  return biz
+}
+
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const [mode, setMode] = useState<'choose' | 'fresh' | 'join'>('choose')
   const [busy, setBusy] = useState(false)
   async function finishSetup(c: SetupChoices) {
     const biz = await db.business.get('biz')
-    if (c.starter && biz) for (const it of starterItems(biz.industry, biz.features)) await saveRecord('items', it)
+    if (c.starter && biz) for (const it of starterItems(biz.industry, biz.features, biz.taxRate ?? 0)) await saveRecord('items', it)
     if (c.cloud && biz) {
       try {
         const cfg = await registerShop(location.origin, biz.name)
@@ -111,22 +146,23 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     await setMeta('onboarded', true)
     onDone()
   }
-  async function demo() {
+  const usFirst = typeof navigator !== 'undefined' && /^en-US$/i.test(navigator.language) // a US browser sees the US edition first
+  async function demo(us: boolean) {
     setBusy(true)
-    try { await loadDemo(); toast('Sample pharma wholesaler loaded'); onDone() } finally { setBusy(false) }
+    try { await (us ? loadUsDemo() : loadDemo()); toast(us ? 'Sample US wholesaler loaded' : 'Sample pharma wholesaler loaded'); onDone() } finally { setBusy(false) }
   }
   return (
     <div className="onboard">
       <div className="onboard-card">
-        <div className="brand-big"><span className="logo">ब</span><div><h1>Bahi</h1><p className="muted">Stock, billing and khata for wholesalers. Works without internet.</p></div></div>
+        <div className="brand-big"><span className="logo">ब</span><div><h1>Bahi</h1><p className="muted">{usFirst ? 'Inventory, invoicing and team hours for wholesalers and small businesses. Works without internet.' : 'Stock, billing and khata for wholesalers. Works without internet.'}</p></div></div>
         {mode === 'choose' && (
           <div className="choices">
             <button className="choice" onClick={() => setMode('fresh')}><b>Set up my business</b><span>Two minutes. Import your Excel sheets after.</span></button>
-            <button className="choice" disabled={busy} onClick={demo}><b>{busy ? 'Loading sample…' : 'Explore with sample data'}</b><span>A pharma wholesaler with stock, bills, dues and expiring batches.</span></button>
+            {usFirst ? <><button className="choice" disabled={busy} onClick={() => demo(true)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (United States)'}</b><span>A grocery wholesaler in Texas: resale customers, Net 30 invoices, lots, plus a team with timesheets and a schedule.</span></button><button className="choice" disabled={busy} onClick={() => demo(false)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (India)'}</b><span>A pharma wholesaler with stock, GST bills, dues and expiring batches.</span></button></> : <><button className="choice" disabled={busy} onClick={() => demo(false)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (India)'}</b><span>A pharma wholesaler with stock, GST bills, dues and expiring batches.</span></button><button className="choice" disabled={busy} onClick={() => demo(true)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (United States)'}</b><span>A grocery wholesaler in Texas: resale customers, Net 30 invoices, lots, plus a team with timesheets and a schedule.</span></button></>}
             <button className="choice" onClick={() => setMode('join')}><b>Join my shop from another device</b><span>Use the shop ID and key from Settings → Sync on the first device.</span></button>
           </div>
         )}
-        {mode === 'fresh' && <BusinessForm initial={defaultBusiness('general')} compact onSaved={finishSetup} />}
+        {mode === 'fresh' && <BusinessForm initial={startBusiness()} compact onSaved={finishSetup} />}
         {mode === 'join' && <JoinShop onJoined={async () => { await setMeta('onboarded', true); onDone() }} />}
         {mode !== 'choose' && <button className="link" onClick={() => setMode('choose')}>← Back</button>}
       </div>
@@ -262,7 +298,7 @@ export default function Settings() {
 
       {can('data') && <section className="card pad-lg">
         <h3 className="sec tight"><Icon name="download" /> Backup &amp; export</h3>
-        <p className="muted">Last backup file: {lastBk ? new Date(lastBk).toLocaleString('en-IN') : 'never'}. Keep a copy on a pen drive or Google Drive every week, even with sync on.</p>
+        <p className="muted">Last backup file: {lastBk ? new Date(lastBk).toLocaleString(region().locale) : 'never'}. Keep a copy on a pen drive or Google Drive every week, even with sync on.</p>
         <div className="row gap wrap">
           <button className="btn primary" onClick={async () => { await backupJson(); await audit('data.backup', 'Full backup') }}>Download full backup</button>
           <button className="btn" onClick={() => restoreRef.current?.click()}>Restore from backup</button>

@@ -4,6 +4,8 @@ import { db, saveRecord, uid } from '../lib/db'
 import { fmtDate, fmtExpiry, money, monthsToExpiry, packText, qty as fq, sym } from '../lib/format'
 import { region } from '../lib/region'
 import { INDUSTRIES } from '../lib/industry'
+import { itemIsTaxable } from '../lib/ustax'
+import { validGtin } from '../lib/us'
 import { useBusiness, useItems, useStockByItem } from '../lib/hooks'
 import { batchesFor, VT } from '../lib/post'
 import type { Business, Item } from '../lib/types'
@@ -28,8 +30,12 @@ function ItemEditorForm({ item, initialName = '', onClose, biz }: ItemEditorProp
   const set = (p: Partial<Item>) => setIt(x => ({ ...x, ...p }))
   const margin = it.purchaseRate && it.wholesaleRate ? Math.round(((it.wholesaleRate - it.purchaseRate) / it.purchaseRate) * 1000) / 10 : null
   const costs = can('see_costs') || !item
+  const US = region().freeRate
+  const taxable = itemIsTaxable(it)
+  const gtinBad = US && /^\d{8}$|^\d{12,14}$/.test(it.barcode.trim()) && !validGtin(it.barcode)
   async function save() {
     if (!it.name.trim()) return toast('Item name is required', 'bad')
+    if (US && it.service && it.trackBatch) it.trackBatch = false
     if (!can('items')) return toast('You are not allowed to add or edit items', 'bad')
     if (item && (item.wholesaleRate !== it.wholesaleRate || item.saleRate !== it.saleRate)) await audit('item.rates', it.name, `wholesale ${item.wholesaleRate} → ${it.wholesaleRate}, retail ${item.saleRate} → ${it.saleRate}`)
     const saved = await saveRecord('items', { ...it, name: it.name.trim(), saleRate: it.saleRate || it.mrp, wholesaleRate: it.wholesaleRate || it.saleRate || it.mrp })
@@ -43,18 +49,24 @@ function ItemEditorForm({ item, initialName = '', onClose, biz }: ItemEditorProp
         <Field label="Company / brand"><input value={it.company} onChange={e => set({ company: e.target.value })} /></Field>
         <Field label="Unit"><input list="units" value={it.unit} onChange={e => set({ unit: e.target.value })} /><datalist id="units">{units.map(u => <option key={u}>{u}</option>)}</datalist></Field>
         {region().indiaDocs && <Field label="HSN code"><input value={it.hsn} inputMode="numeric" onChange={e => set({ hsn: e.target.value.replace(/\D/g, '') })} /></Field>}
-        <Field label={region().taxName + ' %'}><TaxRate value={it.gstRate} onChange={n => set({ gstRate: n })} /></Field>
-        <Field label="Barcode"><input value={it.barcode} onChange={e => set({ barcode: e.target.value })} placeholder="Scan here" /></Field>
+        {!US && <Field label={region().taxName + ' %'}><TaxRate value={it.gstRate} onChange={n => set({ gstRate: n })} /></Field>}
+        {US && <div className="field">
+          <span className="lbl">Sales tax</span>
+          <label className="check"><input type="checkbox" checked={taxable} onChange={e => set({ taxable: e.target.checked, gstRate: e.target.checked ? (it.gstRate || biz.taxRate || 0) : 0 })} /> Charge sales tax on this item</label>
+          <span className="hint">{taxable ? `Uses your rate (${biz.taxRate ?? 0}%), or the customer's own rate. ` : 'No sales tax on this item. '}Which items are taxable differs by state: check yours.</span>
+        </div>}
+        <Field label="Barcode (UPC)" hint={gtinBad ? 'The last digit does not match: re-scan or retype' : undefined}><input value={it.barcode} onChange={e => set({ barcode: e.target.value })} placeholder="Scan here" aria-invalid={gtinBad || undefined} /></Field>
         <Field label="Rack / location"><input value={it.rack} onChange={e => set({ rack: e.target.value })} /></Field>
         {biz?.features.mrp && <Field label={`MRP (${sym()})`}><input type="number" step="any" value={it.mrp || ''} onChange={e => set({ mrp: numIn(e.target.value) })} /></Field>}
-        {costs && <Field label={`Purchase rate (${sym()})`} hint={`Before ${region().taxName}`}><input type="number" step="any" value={it.purchaseRate || ''} onChange={e => set({ purchaseRate: numIn(e.target.value) })} /></Field>}
-        <Field label={`Wholesale rate (${sym()})`} hint={margin !== null && costs ? `Before ${region().taxName} · ${margin}% margin` : `B2B, before ${region().taxName}`}><input type="number" step="any" value={it.wholesaleRate || ''} onChange={e => set({ wholesaleRate: numIn(e.target.value) })} /></Field>
-        <Field label={`Retail rate (${sym()})`} hint={`Counter sale, incl. ${region().taxName}`}><input type="number" step="any" value={it.saleRate || ''} onChange={e => set({ saleRate: numIn(e.target.value) })} /></Field>
+        {costs && <Field label={`Purchase rate (${sym()})`} hint={`Before ${US ? 'sales tax' : region().taxName}`}><input type="number" step="any" value={it.purchaseRate || ''} onChange={e => set({ purchaseRate: numIn(e.target.value) })} /></Field>}
+        <Field label={`Wholesale rate (${sym()})`} hint={margin !== null && costs ? `Before ${US ? 'sales tax' : region().taxName} · ${margin}% margin` : `B2B, before ${US ? 'sales tax' : region().taxName}`}><input type="number" step="any" value={it.wholesaleRate || ''} onChange={e => set({ wholesaleRate: numIn(e.target.value) })} /></Field>
+        <Field label={`Retail rate (${sym()})`} hint={US ? 'Counter sale, before sales tax' : `Counter sale, incl. ${region().taxName}`}><input type="number" step="any" value={it.saleRate || ''} onChange={e => set({ saleRate: numIn(e.target.value) })} /></Field>
         <Field label="Reorder level" hint="Alert when stock falls to this"><input type="number" value={it.reorderLevel || ''} onChange={e => set({ reorderLevel: numIn(e.target.value) })} /></Field>
         <Field label="Category"><input list="cats" value={it.category} onChange={e => set({ category: e.target.value })} /><datalist id="cats">{INDUSTRIES[biz?.industry ?? 'general'].categories.map(c => <option key={c}>{c}</option>)}</datalist></Field>
         <Field label={`Units in one ${it.packUnit || 'pack'}`} hint={it.packSize && it.packSize > 1 ? `Sell by the ${it.packUnit || 'pack'} or loose ${it.unit}. Stock shows both.` : 'Leave empty if you only sell loose'}><input type="number" min="0" value={it.packSize || ''} onChange={e => set({ packSize: numIn(e.target.value) })} placeholder="e.g. 24" /></Field>
         <Field label="Pack is called"><input list="packs" value={it.packUnit ?? ''} onChange={e => set({ packUnit: e.target.value })} /><datalist id="packs">{['case', 'carton', 'box', 'dozen', 'crate', 'bundle', 'bag'].map(u => <option key={u}>{u}</option>)}</datalist></Field>
-        {biz?.features.batches && <label className="check span2"><input type="checkbox" checked={it.trackBatch} onChange={e => set({ trackBatch: e.target.checked })} /> Track batch{biz.features.expiry ? ' & expiry' : ''} for this item</label>}
+        {US && <label className="check span2"><input type="checkbox" checked={!!it.service} onChange={e => set({ service: e.target.checked, trackBatch: e.target.checked ? false : !!biz?.features.batches })} /> This is a service or fee (delivery, labor, restocking): no stock is counted</label>}
+        {biz?.features.batches && !it.service && <label className="check span2"><input type="checkbox" checked={it.trackBatch} onChange={e => set({ trackBatch: e.target.checked })} /> Track batch{biz.features.expiry ? ' & expiry' : ''} for this item</label>}
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={() => onClose()}>Cancel</button>
@@ -84,12 +96,12 @@ export function ItemsPage() {
     return soon
   }, []) ?? new Set<string>()
   const value = items.reduce((a, i) => a + Math.max(0, stock.get(i.id) ?? 0) * i.purchaseRate, 0)
-  const low = items.filter(i => (stock.get(i.id) ?? 0) > 0 && (stock.get(i.id) ?? 0) <= i.reorderLevel)
-  const out = items.filter(i => (stock.get(i.id) ?? 0) <= 0)
+  const low = items.filter(i => !i.service && (stock.get(i.id) ?? 0) > 0 && (stock.get(i.id) ?? 0) <= i.reorderLevel)
+  const out = items.filter(i => !i.service && (stock.get(i.id) ?? 0) <= 0)
   const list = items.filter(i => {
     const s = stock.get(i.id) ?? 0
-    if (tab === 'low' && !(s > 0 && s <= i.reorderLevel)) return false
-    if (tab === 'out' && s > 0) return false
+    if (tab === 'low' && (i.service || !(s > 0 && s <= i.reorderLevel))) return false
+    if (tab === 'out' && (i.service || s > 0)) return false
     if (tab === 'expiry' && !expiring.has(i.id)) return false
     return !q || `${i.name} ${i.company} ${i.barcode} ${i.hsn}`.toLowerCase().includes(q.toLowerCase())
   })
@@ -109,7 +121,7 @@ export function ItemsPage() {
       </div>
       <div className="toolbar">
         <Tabs value={tab} onChange={setTab} tabs={[['all', 'All'], ['low', 'Low stock'], ['out', 'Out of stock'], ...(biz?.features.expiry ? [['expiry', 'Near expiry'] as [Filter, string]] : [])]} />
-        <input className="search" placeholder="Search name, company, barcode, HSN" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="search" placeholder={region().freeRate ? 'Search name, brand, UPC or SKU' : 'Search name, company, barcode, HSN'} value={q} onChange={e => setQ(e.target.value)} />
       </div>
       {list.length === 0 ? <Empty title={items.length ? 'Nothing matches' : 'No items yet'}>
         {!items.length && <p>Add items one by one, or import your Excel sheet from <a href="#/settings">Settings → Import</a>.</p>}
@@ -121,10 +133,10 @@ export function ItemsPage() {
             const s = stock.get(i.id) ?? 0
             return (
               <tr key={i.id} className="click" onClick={() => go('item/' + i.id)}>
-                <td className="l"><b>{i.name}</b>{expiring.has(i.id) && <span className="tag bad">expiry</span>}<div className="muted small">{i.hsn && 'HSN ' + i.hsn} · GST {i.gstRate}%{i.rack ? ' · ' + i.rack : ''}</div></td>
+                <td className="l"><b>{i.name}</b>{expiring.has(i.id) && <span className="tag bad">expiry</span>}<div className="muted small">{region().freeRate ? [i.service ? 'Service' : itemIsTaxable(i) ? 'Taxable' : 'Not taxed', i.rack].filter(Boolean).join(' · ') : <>{i.hsn && 'HSN ' + i.hsn} · GST {i.gstRate}%{i.rack ? ' · ' + i.rack : ''}</>}</div></td>
                 <td className="l hide-sm">{i.company}</td>{biz?.features.mrp && <td className="r num hide-sm">{i.mrp ? i.mrp.toFixed(2) : ''}</td>}
                 <td className="r num hide-sm">{i.wholesaleRate.toFixed(2)}</td>
-                <td className={'r num ' + (s <= 0 ? 'bad-t' : s <= i.reorderLevel ? 'warn-t' : '')}><b>{fq(s)}</b> <small className="muted">{i.unit}</small>{packText(s, i) && <small className="pack-t">{packText(s, i)}</small>}{i.reorderLevel > 0 && <Meter value={s} max={i.reorderLevel * 3} tone={s <= 0 ? 'bad' : s <= i.reorderLevel ? 'warn' : 'good'} label={'Stock against reorder level ' + i.reorderLevel} />}</td>
+                <td className={'r num ' + (i.service ? 'muted' : s <= 0 ? 'bad-t' : s <= i.reorderLevel ? 'warn-t' : '')}>{i.service ? <small className="muted">Service</small> : <><b>{fq(s)}</b> <small className="muted">{i.unit}</small>{packText(s, i) && <small className="pack-t">{packText(s, i)}</small>}{i.reorderLevel > 0 && <Meter value={s} max={i.reorderLevel * 3} tone={s <= 0 ? 'bad' : s <= i.reorderLevel ? 'warn' : 'good'} label={'Stock against reorder level ' + i.reorderLevel} />}</>}</td>
                 {can('see_costs') && <td className="r num hide-sm">{money(Math.max(0, s) * i.purchaseRate)}</td>}
               </tr>
             )

@@ -3,6 +3,8 @@
 // each one needing its own wiring. Anything without a Hindi entry simply stays in English.
 import { useSyncExternalStore } from 'react'
 import { HI, HI_PATTERNS } from './i18n-hi'
+import { UI_TEXT, usWording } from './i18n-us'
+import { region } from './lib/region'
 
 export type Lang = 'en' | 'hi'
 
@@ -33,8 +35,17 @@ export function setLang(l: Lang) {
 /** Pick the English or Hindi version of a message built in code (WhatsApp texts and so on). */
 export const L = (en: string, hi: string) => (lang === 'hi' ? hi : en)
 
-/** Date in the chosen language. */
-export const locale = () => (lang === 'hi' ? 'hi-IN' : 'en-IN')
+/** US wording is on while the shop is in the United States and the screen is in English (party -> customer, cheque -> check…). */
+let us = false
+export function setWording(on: boolean) {
+  if (on === us) return
+  us = on
+  retranslateAll()
+}
+const active = () => lang === 'hi' || us
+
+/** Date in the chosen language, and in the shop's country when it is English. */
+export const locale = () => (lang === 'hi' ? 'hi-IN' : region().locale)
 
 // ---------- translation ----------
 const cache = new Map<string, string>()
@@ -47,6 +58,12 @@ function lookup(s: string): string | undefined {
     if (m) return f(m, translate)
   }
   return undefined
+}
+
+/** What a piece of UI text should read as right now: Hindi, US wording, or unchanged. */
+function convert(raw: string, el: Element | null): string {
+  if (lang === 'hi') return translate(raw)
+  return us ? usWording(raw, !!el?.closest(UI_TEXT)) : raw
 }
 
 /** Hindi for a piece of English UI text; the same text back if there is none. Keeps surrounding spaces. */
@@ -83,13 +100,13 @@ function fixText(n: Text) {
   const rec = texts.get(n)
   const cur = n.data
   const en = rec && cur === rec.out ? rec.en : cur // React rewrote it: treat as new English
-  if (lang === 'en') {
+  if (!active()) {
     if (rec && cur === rec.out) n.data = rec.en
     texts.delete(n)
     return
   }
   if (skipped(n.parentElement)) return
-  const out = translate(en)
+  const out = convert(en, n.parentElement)
   if (out !== en) { texts.set(n, { en, out }); if (n.data !== out) n.data = out }
   else texts.delete(n)
 }
@@ -103,12 +120,12 @@ function fixAttrs(el: Element) {
     if (cur === null) { if (rec) delete rec[a]; continue }
     const r = rec?.[a]
     const en = r && cur === r.out ? r.en : cur
-    if (lang === 'en') {
+    if (!active()) {
       if (r && cur === r.out) el.setAttribute(a, r.en)
       if (rec) delete rec[a]
       continue
     }
-    const out = translate(en)
+    const out = a === 'placeholder' || a === 'title' || a === 'aria-label' ? convert(en, el.closest(UI_TEXT) ?? el.parentElement ?? el) : en
     if (out !== en) { (rec ??= {})[a] = { en, out }; attrs.set(el, rec); if (cur !== out) el.setAttribute(a, out) }
     else if (rec) delete rec[a]
   }
@@ -140,8 +157,8 @@ export function startTranslator(el: HTMLElement) {
   document.documentElement.lang = lang === 'hi' ? 'hi' : 'en'
   observer?.disconnect()
   observer = new MutationObserver(muts => {
-    if (lang === 'en') {
-      // English is what React renders; only our own earlier edits need undoing, which setLang already did
+    if (!active()) {
+      // plain English is what React renders; only our own earlier edits need undoing, which setLang already did
       return
     }
     const seen = new Set<Node>()

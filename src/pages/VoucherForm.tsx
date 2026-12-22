@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../lib/db'
-import { fmtExpiry, money, monthsToExpiry, qty as fq, r2, today, packText } from '../lib/format'
+import { fmtDate, fmtExpiry, money, monthsToExpiry, qty as fq, r2, today, packText } from '../lib/format'
 import { calcLine, calcTotals } from '../lib/gst'
 import { useBalances, useBusiness, useItems, useParties, useStockByItem } from '../lib/hooks'
 import { batchesFor, lastRate, newVoucher, openBills, peekNumber, saveVoucher, VT, type BatchStock } from '../lib/post'
 import { printVoucher } from '../lib/print'
 import { actor, audit, can } from '../lib/auth'
 import { linesFromOrder, markBilled } from '../lib/orders'
-import type { Entry, Item, Line, Party, PayMode, Voucher, VoucherType } from '../lib/types'
+import type { Entry, Item, Line, Party, Voucher, VoucherType } from '../lib/types'
 import { ExpiryInput, Icon, Missing, PageHead, Picker, TaxRate, go, numIn, query, toast } from '../ui'
-import { region, taxRows } from '../lib/region'
+import { payModes, region, taxRows } from '../lib/region'
+import { CERT_TEXT, baseRate, certStatus, earlyPayText, exemptSnapshot, termsText } from '../lib/ustax'
 import { PartyEditor } from './Parties'
 import { ItemEditor } from './Items'
 import { RESTOCK_KEY } from './Restock'
 
-const MODES: [PayMode, string][] = [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank / NEFT'], ['cheque', 'Cheque'], ['card', 'Card']]
 const OUTWARD: VoucherType[] = ['sale', 'purchase_return']
 
 export default function VoucherForm({ type, editId }: { type: VoucherType; editId?: string }) {
@@ -150,14 +150,30 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
     const inter = !!p.stateCode && p.stateCode !== biz!.stateCode
     const wasExempt = !!v!.taxExempt
     update({ partyId: p.id, partyName: p.name, partyGstin: p.gstin, interState: inter, placeOfSupply: p.stateCode || biz!.stateCode, taxExempt: !!p.taxExempt,
-      channel: vt === 'sale' && !p.gstin && v!.channel === 'b2c' ? 'b2c' : v!.channel })
-    if (wasExempt && !p.taxExempt) void restoreRates()
+      channel: vt === 'sale' && !p.gstin && v!.channel === 'b2c' ? 'b2c' : v!.channel,
+      ...(region().freeRate ? { shipTo: p.shipTo || '', exempt: p.taxExempt ? exemptSnapshot(p) : undefined } : {}) })
+    if (region().freeRate) void retax(p)
+    else if (wasExempt && !p.taxExempt) void restoreRates()
     setTimeout(() => itemInput.current?.focus(), 0)
   }
   function clearParty() {
     const wasExempt = !!v!.taxExempt
-    update({ partyId: '', partyName: '', partyGstin: '', interState: false, placeOfSupply: biz!.stateCode, taxExempt: false })
-    if (wasExempt) void restoreRates()
+    update({ partyId: '', partyName: '', partyGstin: '', interState: false, placeOfSupply: biz!.stateCode, taxExempt: false, ...(region().freeRate ? { shipTo: '', exempt: undefined } : {}) })
+    if (region().freeRate) void retax(undefined)
+    else if (wasExempt) void restoreRates()
+  }
+  /** US: put every line on the tax rate that fits this customer's delivery address (or the shop's default), and 0 for a non-taxable item. */
+  async function retax(p: Party | undefined) {
+    const ids = [...new Set(v!.lines.map(l => l.itemId))]
+    if (!ids.length) return
+    const found = await db.items.bulkGet(ids)
+    const byId = new Map(ids.map((id, i) => [id, found[i]]))
+    setV(cur => cur ? recalc({ ...cur, lines: cur.lines.map(l => {
+      const it = byId.get(l.itemId)
+      if (!it) return l
+      const r = baseRate(it, p, biz)
+      return { ...l, gstRate: cur.taxExempt ? 0 : r, listRate: r }
+    }) }) : cur)
   }
   /** After a tax-exempt customer is replaced, put each line back to its item's own tax rate. */
   async function restoreRates() {
@@ -199,9 +215,11 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
       const free = batches.filter(x => !used.has(x.batchId))
       b = free.find(x => x.qty > 0 && monthsToExpiry(x.expiry) >= 0) ?? free.find(x => x.qty > 0) ?? batches[0]
     }
+    const lineRate = region().freeRate ? baseRate(it, party, biz) : it.gstRate
     const line: Line = {
       itemId: it.id, name: it.name, hsn: it.hsn, unit: it.unit, batchId: b?.batchId ?? '', batchNo: b?.batchNo ?? '',
-      expiry: b?.expiry ?? '', mrp: b?.mrp || it.mrp, qty: 1, free: 0, rate, discPct: 0, gstRate: v!.taxExempt ? 0 : it.gstRate, taxable: 0, tax: 0, amount: 0,
+      expiry: b?.expiry ?? '', mrp: b?.mrp || it.mrp, qty: 1, free: 0, rate, discPct: 0, gstRate: v!.taxExempt ? 0 : lineRate, taxable: 0, tax: 0, amount: 0,
+      ...(region().freeRate ? { listRate: lineRate } : {}), ...(it.service ? { svc: true } : {}),
     }
     return { line, batches }
   }
@@ -232,7 +250,7 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
   }
 
   function lineWarning(l: Line): string {
-    if (!OUTWARD.includes(vt) || !l.itemId) return ''
+    if (l.svc || !OUTWARD.includes(vt) || !l.itemId) return ''
     const it = items.find(x => x.id === l.itemId)
     const avail = it?.trackBatch
       ? batchMap[l.itemId]?.find(b => b.batchId === l.batchId)?.qty ?? 0
@@ -322,6 +340,8 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
   }
 
 
+  const usSale = region().freeRate && vt === 'sale'
+  const certState = party && v.taxExempt ? certStatus(party, v.date) : 'ok'
   const showBatch = !!features?.batches
   const showExp = !!features?.expiry
   const showFree = !!features?.freeQty && vt !== 'adjust'
@@ -334,11 +354,11 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
         actions={vt === 'sale' && (
           <div className="seg" role="radiogroup" aria-label="Bill type">
             <button className={v.channel === 'b2b' ? 'on' : ''} onClick={() => update({ channel: 'b2b', taxInclusive: false })}>Wholesale (B2B)</button>
-            <button className={v.channel === 'b2c' ? 'on' : ''} onClick={() => update({ channel: 'b2c', taxInclusive: true })}>Counter (B2C)</button>
+            <button className={v.channel === 'b2c' ? 'on' : ''} onClick={() => update({ channel: 'b2c', taxInclusive: !region().freeRate })}>Counter (B2C)</button>
           </div>
         )} />
 
-      <section className="card vhead">
+      <section className={'card vhead' + (usSale ? ' stack' : '')}>
         {vt !== 'adjust' ? (
           <div className="party-box">
             <span className="lbl">{isPurchaseSide ? 'Supplier' : vt === 'sale' && v.channel === 'b2c' ? 'Customer (optional)' : 'Party'}</span>
@@ -346,7 +366,7 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
               <div className="party-chip">
                 <div>
                   <b>{party.name}</b>
-                  <span className="muted">{[party.city || party.phone, party.gstin || 'unregistered'].filter(Boolean).map(x => ' · ' + x).join('')}</span>
+                  <span className="muted">{[party.city || party.phone, party.gstin || (region().freeRate ? '' : 'unregistered')].filter(Boolean).map(x => ' · ' + x).join('')}</span>
                   <div className="chips">
                     <span className={'chip ' + (balance > 0 ? 'warn' : balance < 0 ? 'info' : '')}>
                       {Math.abs(balance) < 0.005 ? 'No balance' : <>{balance > 0 ? 'Owes you ' : 'You owe '}{money(Math.abs(balance))}</>}
@@ -355,6 +375,7 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
                     {party.creditLimit > 0 && <span className="chip">Limit {money(party.creditLimit)}</span>}
                     {v.interState && region().split && <span className="chip info">Inter-state · IGST</span>}
                     {v.taxExempt && <span className="chip info">Tax-exempt customer</span>}
+                    {usSale && <span className="chip">{termsText(party.creditDays, party)}</span>}
                   </div>
                 </div>
                 <button className="btn ghost icon" onClick={clearParty} aria-label="Change party"><Icon name="x" /></button>
@@ -380,6 +401,9 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
         )}
         <div className="vmeta">
           <label className="field"><span className="lbl">Date</span><input type="date" value={v.date} max={today()} onChange={e => update({ date: e.target.value })} /></label>
+          {usSale && <label className="field"><span className="lbl">Customer PO #</span><input value={v.po ?? ''} maxLength={40} onChange={e => update({ po: e.target.value })} placeholder="Optional" /></label>}
+          {usSale && <label className="field wide"><span className="lbl">Ship to</span><input value={v.shipTo ?? ''} maxLength={160} onChange={e => update({ shipTo: e.target.value })} placeholder="Same as billing address" /></label>}
+          {usSale && party && earlyPayText(party, v.date, fmtDate) && <span className="hint early-pay">{earlyPayText(party, v.date, fmtDate)}</span>}
           {isPurchaseSide && <label className="field"><span className="lbl">Supplier bill no.</span><input value={v.ref} onChange={e => update({ ref: e.target.value })} /></label>}
           {vt !== 'adjust' && (
             <label className="check"><input type="checkbox" checked={v.taxInclusive} onChange={e => update({ taxInclusive: e.target.checked })} /> Rates include {region().taxName}</label>
@@ -389,6 +413,9 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
 
       {fromRestock > 0 && <div className="banner info">{fromRestock} item{fromRestock > 1 ? 's' : ''} filled in from your restock list. Enter the batch, expiry and rate from the supplier's bill.</div>}
       {fromOrder && <div className={'banner ' + (fromOrder.short.length ? 'bad' : 'info')}>From order {fromOrder.no}{fromOrder.by ? ' by ' + fromOrder.by : ''}. Batches picked earliest-expiry first.{fromOrder.short.length ? ' Short: ' + fromOrder.short.join('; ') + '.' : ''}</div>}
+      {usSale && party && v.taxExempt && certState !== 'ok' && (
+        <div className="banner bad"><Icon name="alert" /> {party.name}: {CERT_TEXT[certState].toLowerCase()}. Selling tax-free without a valid certificate can leave you owing the tax. Ask for a current certificate, then update the customer, or save them as a taxable customer.</div>
+      )}
       {overLimit && <div className="banner bad"><Icon name="alert" /> This bill takes {party!.name} over their credit limit of {money(party!.creditLimit)} (balance after bill: {money(balance + total - v.paid)}).{can('override_credit') ? ' Saving it will be noted in the activity log.' : ' Take payment now, or ask a manager to make this bill.'}</div>}
 
       <section className="card lines-card">
@@ -398,6 +425,7 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
             filter={(i, q) => i.barcode === q || q.split(/\s+/).every(w => `${i.name} ${i.company} ${i.sku}`.toLowerCase().includes(w))}
             render={i => {
               const s = stockByItem.get(i.id) ?? 0
+              if (i.service) return <div className="opt"><span>{i.name}<small> {i.company}</small></span><small>Service · no stock</small></div>
               return <div className="opt"><span>{i.name}<small> {i.company}</small></span>
                 <small className={s <= 0 ? 'bad-t' : s <= i.reorderLevel ? 'warn-t' : ''}>{packText(s, i) || `${fq(s)} ${i.unit}`}{features?.mrp && i.mrp ? ` · MRP ${i.mrp}` : ''}</small></div>
             }} />
@@ -447,8 +475,8 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
                     {showFree && <td className="r"><input className="w-num" type="number" step="any" value={l.free || ''} onChange={e => updateLine(i, { free: numIn(e.target.value) })} /></td>}
                     <td className="r"><input className="w-num" type="number" step="any" value={l.rate || ''} onChange={e => updateLine(i, { rate: numIn(e.target.value) })} /></td>
                     {vt !== 'adjust' && <td className="r"><input className="w-sm" type="number" step="any" value={l.discPct || ''} onChange={e => updateLine(i, { discPct: numIn(e.target.value) })} /></td>}
-                    {vt !== 'adjust' && <td className="r"><TaxRate value={l.gstRate} onChange={n => updateLine(i, { gstRate: n })} /></td>}
-                    <td className="r num">{money(vt === 'adjust' ? r2(l.qty * l.rate) : l.amount)}</td>
+                    {vt !== 'adjust' && <td className="r"><TaxRate value={l.gstRate} onChange={n => updateLine(i, region().freeRate ? { gstRate: n, listRate: n } : { gstRate: n })} /></td>}
+                    <td className="r num">{money(vt === 'adjust' ? r2(l.qty * l.rate) : region().freeRate && !v.taxInclusive ? l.taxable : l.amount)}</td>
                     <td><button className="btn ghost icon sm" aria-label="Remove line" onClick={() => setV(cur => cur ? recalc({ ...cur, lines: cur.lines.filter((_, j) => j !== i) }) : cur)}><Icon name="trash" size={15} /></button></td>
                   </tr>
                 )
@@ -468,8 +496,8 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
                   onChange={e => update({ paid: numIn(e.target.value), mode: v.mode === 'credit' ? 'cash' : v.mode })} />
                 <button className="btn sm" onClick={() => update({ paid: total, mode: v.mode === 'credit' ? 'cash' : v.mode })}>Full {money(total)}</button>
               </div>
-              {v.paid > 0 && <div className="seg sm">{MODES.map(([m, l]) => <button key={m} className={v.mode === m ? 'on' : ''} onClick={() => update({ mode: m })}>{l}</button>)}</div>}
-              {v.paid > 0 && v.mode !== 'cash' && <input placeholder="UPI / cheque / txn reference" value={v.ref} onChange={e => update({ ref: e.target.value })} />}
+              {v.paid > 0 && <div className="seg sm">{payModes().map(([m, l]) => <button key={m} className={v.mode === m ? 'on' : ''} onClick={() => update({ mode: m })}>{l}</button>)}</div>}
+              {v.paid > 0 && v.mode !== 'cash' && <input placeholder={region().code === 'IN' ? 'UPI / cheque / txn reference' : 'Check no. / transaction reference'} value={v.ref} onChange={e => update({ ref: e.target.value })} />}
             </div>
           )}
           <textarea placeholder="Notes (printed on bill)" value={v.notes} onChange={e => update({ notes: e.target.value })} rows={2} />
@@ -480,7 +508,7 @@ export default function VoucherForm({ type, editId }: { type: VoucherType; editI
           ) : (<>
             <div className="trow"><span>Items</span><span>{v.lines.length} · {fq(v.lines.reduce((a, l) => a + l.qty, 0))} qty{v.lines.some(l => l.free) ? ` + ${fq(v.lines.reduce((a, l) => a + l.free, 0))} free` : ''}</span></div>
             {v.totals.discount > 0 && <div className="trow"><span>Discount</span><span>−{money(v.totals.discount)}</span></div>}
-            <div className="trow"><span>Taxable value</span><span>{money(v.totals.taxable)}</span></div>
+            <div className="trow"><span>{region().freeRate ? 'Subtotal' : 'Taxable value'}</span><span>{money(v.totals.taxable)}</span></div>
             {taxRows(v.totals, v.interState).map(r => <div className="trow" key={r.label}><span>{r.label}</span><span>{money(r.amount)}</span></div>)}
             {region().roundToUnit && <div className="trow"><span>Round off</span><span>{v.totals.roundOff.toFixed(2)}</span></div>}
             <div className="trow grand"><span>Total</span><b>{money(total)}</b></div>

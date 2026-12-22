@@ -14,7 +14,8 @@ import { PartiesPage, PartyDetail } from './pages/Parties'
 import Reports from './pages/Reports'
 import Collect from './pages/Collect'
 import Restock from './pages/Restock'
-import { getLang, setLang, useLang } from './i18n'
+import Team from './pages/Team'
+import { getLang, setLang, setWording, useLang } from './i18n'
 import Settings, { Onboarding } from './pages/Settings'
 import VoucherForm from './pages/VoucherForm'
 import { SubBanner } from './pages/Plan'
@@ -26,6 +27,7 @@ const NAV: [string, string, string, string][] = [
   ['new/sale', 'Sell', 'bill', 'Daily'],
   ['new/purchase', 'Buy', 'cart', 'Daily'],
   ['collect', 'Collect money', 'wallet', 'Daily'],
+  ['team', 'Team', 'clock', 'Daily'],
   ['beat', 'My route', 'route', 'Field sales'],
   ['orders', 'Orders', 'clip', 'Field sales'],
   ['stock', 'Stock', 'box', 'Books'],
@@ -119,6 +121,10 @@ export default function App() {
   // currency, tax names and number format follow the shop's country; set before the pages below render
   const country = useLiveQuery(async () => (await db.business.get('biz'))?.region ?? 'IN', [])
   if (country) setRegion(country)
+  useEffect(() => {
+    setWording(country === 'US')
+    document.title = country === 'US' ? 'Bahi: inventory, invoicing & team' : !country || country === 'IN' ? 'Bahi: stock, billing & khata' : 'Bahi: stock & invoicing'
+  }, [country])
   const [moreOpen, setMoreOpen] = useState(false)
 
   useEffect(() => {
@@ -157,13 +163,16 @@ export default function App() {
   else if (a === 'item' && b) page = <ItemDetail id={b} />
   else if (a === 'parties') page = <PartiesPage />
   else if (a === 'party' && b) page = <PartyDetail id={b} />
+  else if (a === 'team') page = <Team key={key} />
   else if (a === 'daybook') page = <DayBook />
   else if (a === 'reports') page = <Reports key={key} />
   else if (a === 'settings') page = <Settings />
   else page = <NotFound />
   if (!allowed(current)) page = <div className="empty"><p className="empty-title">{session.user?.name} cannot open this</p><p>Ask the owner to give you access, or <a href="#/">go home</a>.</p></div>
 
-  const navItems = NAV.filter(([p]) => allowed(p))
+  // the team clock and schedule are part of the US edition; anyone can still open #/team
+  const NAVS = NAV.filter(([p]) => p !== 'team' || country === 'US')
+  const navItems = NAVS.filter(([p]) => allowed(p))
   const bottom = BOTTOM.filter(allowed).slice(0, 4)
   const isActive = (path: string) => path === '' ? current === '' : current === path || (!path.startsWith('new') && current.startsWith(path))
 
@@ -199,7 +208,7 @@ export default function App() {
       {moreOpen && (
         <div className="more-sheet" onClick={() => setMoreOpen(false)}>
           <div className="sheet" onClick={e => e.stopPropagation()}>
-            {[...NAV.filter(([p]) => !bottom.includes(p)).map(([p, l]) => [p, l]), ...MORE].filter(([p]) => allowed(p)).map(([p, l]) => <a key={p} href={'#/' + p}>{l}</a>)}
+            {[...NAVS.filter(([p]) => !bottom.includes(p)).map(([p, l]) => [p, l]), ...MORE].filter(([p]) => allowed(p)).map(([p, l]) => <a key={p} href={'#/' + p}>{l}</a>)}
           </div>
         </div>
       )}

@@ -146,7 +146,7 @@ describe('garments: size and colour in the name, design numbers in the first col
 })
 
 describe('starter catalogs', () => {
-  for (const k of Object.keys(INDUSTRIES) as Industry[]) {
+  for (const k of (Object.keys(INDUSTRIES) as Industry[]).filter(k => !INDUSTRIES[k].us)) {
     it(`${k}: every starter item is sane (rates, GST slab, pack, unique names)`, () => {
       const items = starterItems(k, INDUSTRIES[k].features)
       expect(items.length).toBe(INDUSTRIES[k].catalog.length)
@@ -160,6 +160,23 @@ describe('starter catalogs', () => {
         expect(i.hsn).toMatch(/^\d{6,8}$/)
         expect(INDUSTRIES[k].categories).toContain(i.category)
         expect(i.trackBatch).toBe(INDUSTRIES[k].features.batches)
+      }
+    })
+  }
+  for (const k of (Object.keys(INDUSTRIES) as Industry[]).filter(k => INDUSTRIES[k].us)) {
+    it(`${k}: every US starter item is sane (taxable flag, price, cost, services have no stock)`, () => {
+      const items = starterItems(k, INDUSTRIES[k].features, 8.25)
+      expect(items.length).toBe(INDUSTRIES[k].catalog.length)
+      // us_general and us_retail start empty on purpose; everything else ships a handful of examples
+      if (INDUSTRIES[k].catalog.length) expect(items.length).toBeGreaterThanOrEqual(5)
+      expect(new Set(items.map(i => i.name)).size).toBe(items.length)
+      for (const i of items) {
+        expect(i.saleRate).toBeGreaterThan(0)
+        expect(i.gstRate).toBe(i.taxable ? 8.25 : 0)
+        expect(i.hsn).toBe('')
+        expect(INDUSTRIES[k].categories).toContain(i.category)
+        if (i.service) { expect(i.purchaseRate).toBe(0); expect(i.trackBatch).toBe(false); expect(i.reorderLevel).toBe(0) }
+        else { expect(i.purchaseRate).toBeGreaterThan(0); expect(i.purchaseRate).toBeLessThanOrEqual(i.saleRate); expect(i.trackBatch).toBe(INDUSTRIES[k].features.batches) }
       }
     })
   }

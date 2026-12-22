@@ -4,7 +4,9 @@ import { db } from '../lib/db'
 import { addDays, fmtExpiry, money, monthsToExpiry, qty as fq, today } from '../lib/format'
 import { useBalances, useBusiness, useItems, useParties, useStockByItem } from '../lib/hooks'
 import { openBills } from '../lib/post'
-import { whatsappLink } from '../lib/print'
+import { canMessage, whatsappLink } from '../lib/print'
+import { region } from '../lib/region'
+import { certAlerts } from '../lib/ustax'
 import { Icon, Stat, go } from '../ui'
 import { DayBars, Meter, compact, type Day } from '../charts'
 import { VoucherTable } from './Parties'
@@ -36,14 +38,14 @@ export default function Dashboard() {
 
   const dues = useLiveQuery(async () => {
     const custs = (await db.parties.toArray()).filter(p => p.type !== 'supplier' && !p.deleted)
-    const out: { id: string; name: string; phone: string; overdue: number; oldest: number; balance: number }[] = []
+    const out: { id: string; name: string; phone: string; email: string; overdue: number; oldest: number; balance: number }[] = []
     for (const p of custs) {
       const entries = await db.entries.where('partyId').equals(p.id).toArray()
       const { bills } = openBills(entries, p.creditDays)
       const od = bills.filter(b => b.overdueDays > 0)
       const balance = entries.reduce((a, e) => a + e.amount, 0)
       const dated = od.filter(b => !b.voucherId.startsWith('open:'))
-      if (od.length && balance > 0) out.push({ id: p.id, name: p.name, phone: p.phone, overdue: od.reduce((a, b) => a + b.open, 0), oldest: dated.length ? Math.max(...dated.map(b => b.overdueDays)) : -1, balance })
+      if (od.length && balance > 0) out.push({ id: p.id, name: p.name, phone: p.phone, email: p.email, overdue: od.reduce((a, b) => a + b.open, 0), oldest: dated.length ? Math.max(...dated.map(b => b.overdueDays)) : -1, balance })
     }
     return out.sort((a, b) => b.overdue - a.overdue)
   }, [balances]) ?? []
@@ -94,20 +96,24 @@ export default function Dashboard() {
   const [lastBk, setLastBk] = useState<number | null>(null)
   useEffect(() => { void lastBackupAt().then(setLastBk) }, [])
   const needBackup = saleCount > 0 && can('data') && lastBk !== null && Date.now() - lastBk > 7 * 86400000 && (!sync || sync.status === 'off')
+  const certs = region().freeRate ? certAlerts(parties) : []
+  const clockedIn = useLiveQuery(async () => (await db.punches.toArray()).filter(p => !p.deleted && !p.out).length, []) ?? 0
   const attention = [
     overdueTotal > 0 && { key: 'collect', tone: 'bad', icon: 'wallet', title: 'Money to collect', value: money(overdueTotal), sub: `${dues.length} ${dues.length === 1 ? 'customer is' : 'customers are'} late`, go: 'collect' },
     chequesDue.length > 0 && { key: 'chq', tone: 'warn', icon: 'bank', title: 'Cheques to deposit', value: String(chequesDue.length), sub: money(chequesDue.reduce((a, c) => a + c.v.amount, 0)) + ' due today or earlier', go: 'collect?tab=cheques' },
     toOrder.length > 0 && { key: 'order', tone: 'warn', icon: 'cart', title: 'Items to order', value: String(toOrder.length), sub: toOrder.filter(r => r.why === 'out').length ? `${toOrder.filter(r => r.why === 'out').length} already out of stock` : 'Running low', go: 'restock' },
     biz?.features.expiry && expiring.length > 0 && { key: 'exp', tone: 'info', icon: 'clock', title: 'Expiring in 3 months', value: String(expiring.length), sub: 'Batches to sell fast or return', go: 'reports?tab=expiry' },
+    certs.length > 0 && { key: 'cert', tone: certs.some(c => c.status !== 'expiring') ? 'bad' : 'warn', icon: 'alert', title: 'Resale certificates', value: String(certs.length), sub: [certs.filter(c => c.status === 'expired').length && `${certs.filter(c => c.status === 'expired').length} expired`, certs.filter(c => c.status === 'missing').length && `${certs.filter(c => c.status === 'missing').length} missing`, certs.filter(c => c.status === 'expiring').length && `${certs.filter(c => c.status === 'expiring').length} expiring soon`].filter(Boolean).join(', '), go: 'parties' },
+    region().freeRate && clockedIn > 0 && { key: 'clock', tone: 'info', icon: 'clock', title: 'On the clock now', value: String(clockedIn), sub: 'Open the team page to see who', go: 'team' },
     openOrders.length > 0 && can('orders') && { key: 'ord', tone: 'info', icon: 'clip', title: 'Orders to bill', value: String(openOrders.length), sub: 'Taken by salesmen, not yet invoiced', go: 'orders' },
   ].filter(Boolean) as { key: string; tone: string; icon: string; title: string; value: string; sub: string; go: string }[]
 
   function shareDay() {
     const sold = todaySales.reduce((a, v) => a + v.totals.total, 0)
     const text = L(
-      `${biz?.name} · ${new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}\nSales: ${money(sold)} (${todaySales.length} bills)\nCollected: ${money(collectedToday)}\nTo collect: ${money(receivable)}${overdueTotal ? ` (${money(overdueTotal)} overdue)` : ''}\nTo pay: ${money(payable)}`,
+      `${biz?.name} · ${new Date().toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}\nSales: ${money(sold)} (${todaySales.length} bills)\nCollected: ${money(collectedToday)}\nTo collect: ${money(receivable)}${overdueTotal ? ` (${money(overdueTotal)} overdue)` : ''}\nTo pay: ${money(payable)}`,
       `${biz?.name} · ${new Date().toLocaleDateString('hi-IN', { day: 'numeric', month: 'short' })}\nबिक्री: ${money(sold)} (${todaySales.length} बिल)\nवसूली: ${money(collectedToday)}\nलेना बाकी: ${money(receivable)}${overdueTotal ? ` (${money(overdueTotal)} लेट)` : ''}\nदेना बाकी: ${money(payable)}`)
-    window.open(biz?.phone ? whatsappLink(biz.phone, text) : 'https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener')
+    window.open(canMessage(biz) ? whatsappLink(biz?.phone ?? '', text, { email: biz?.email, subject: `Day summary · ${biz?.name ?? ''}` }) : 'https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener')
   }
   const growth = lastMonthToDate ? Math.round(((monthSales - lastMonthToDate) / lastMonthToDate) * 100) : null
 
@@ -120,7 +126,7 @@ export default function Dashboard() {
           {can('buy') && <button className="btn" onClick={() => go('new/purchase')}><Icon name="cart" /> Purchase</button>}
           {can('money_in') && <button className="btn" onClick={() => go('new/receipt')}><Icon name="wallet" /> Payment in</button>}
           {can('money_out') && <button className="btn" onClick={() => go('new/payment')}>Payment out</button>}
-          {saleCount > 0 && <button className="btn ghost" onClick={shareDay} title="Send today's numbers to yourself on WhatsApp"><Icon name="share" /> Day summary</button>}
+          {saleCount > 0 && <button className="btn ghost" onClick={shareDay} title={region().freeRate ? "Send today's numbers to yourself by email or text" : "Send today's numbers to yourself on WhatsApp"}><Icon name="share" /> Day summary</button>}
         </div>
       </header>
 
@@ -157,7 +163,7 @@ export default function Dashboard() {
       ) : <div className="card allclear"><Icon name="check" /> All clear: nothing is late, low or about to expire.</div>)}
 
       <div className="stats">
-        <Stat label="Today's sales" value={money(todaySales.reduce((a, v) => a + v.totals.total, 0))} sub={`${todaySales.length} bills · collected ${money(collectedToday)}`} onClick={() => go('daybook')} />
+        <Stat label="Today's sales" value={money(todaySales.reduce((a, v) => a + v.totals.total, 0))} sub={`${todaySales.length} ${todaySales.length === 1 ? 'bill' : 'bills'} · collected ${money(collectedToday)}`} onClick={() => go('daybook')} />
         <Stat label="This month" value={money(monthSales)} sub={growth === null ? 'Sales so far' : `${growth >= 0 ? '+' : ''}${growth}% vs same days last month`} tone={growth !== null && growth < 0 ? 'warn' : undefined} onClick={() => go('reports')} />
         <Stat label="To collect" value={money(receivable)} sub={overdueTotal ? `${money(overdueTotal)} overdue` : 'Nothing overdue'} tone={overdueTotal ? 'bad' : 'good'} onClick={() => go('parties')} />
         <Stat label="To pay" value={money(payable)} sub="Suppliers + customer advances" onClick={() => go('parties')} />
@@ -183,8 +189,8 @@ export default function Dashboard() {
               <li key={d.id}>
                 <a href={'#/party/' + d.id} className="grow"><b>{d.name}</b><span className="muted small">{d.oldest < 0 ? 'Opening balance unpaid' : `Oldest bill ${d.oldest} days late`}</span></a>
                 <span className="num bad-t">{money(d.overdue)}</span>
-                {d.phone && <a className="btn ghost icon sm" aria-label={'Remind ' + d.name} target="_blank" rel="noreferrer"
-                  href={whatsappLink(d.phone, reminderText(biz?.name ?? '', d.name, d.overdue, d.balance))}><Icon name="share" size={15} /></a>}
+                {canMessage(d) && <a className="btn ghost icon sm" aria-label={'Remind ' + d.name} target="_blank" rel="noreferrer"
+                  href={whatsappLink(d.phone, reminderText(biz?.name ?? '', d.name, d.overdue, d.balance), { email: d.email, subject: `Payment reminder from ${biz?.name ?? ''}` })}><Icon name="share" size={15} /></a>}
               </li>
             ))}</ul>
           )}

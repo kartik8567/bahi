@@ -37,6 +37,7 @@ export async function restockPlan(items: Item[], stock: Map<string, number>, par
   const names = new Map(parties.map(p => [p.id, p.name]))
   const rows: RestockRow[] = []
   for (const item of items) {
+    if (item.service) continue // fees and labor have no stock to reorder
     const have = stock.get(item.id) ?? 0
     const sold = Math.max(0, soldBy.get(item.id) ?? 0)
     const perDay = sold / RESTOCK_WINDOW

@@ -645,3 +645,25 @@ tr.dim-row td.c, tr.dim-row td:last-child { opacity: 1 }
 /* the ring is drawn once, on the whole search box, not again on the input inside it */
 .picker-input input:focus, .picker-input input:focus-visible { outline: none; box-shadow: none; border: none }
 .picker-input:focus-within { box-shadow: var(--ring); outline: none; border-color: var(--accent) }
+
+/* team: time clock, timesheets, schedule */
+.clock-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) }
+.clock-tiles .user-tile.on { background: var(--accent-soft) }
+.clock-actions { display: flex; flex-direction: column; gap: 14px }
+.clock-actions .btn.big { min-height: 56px; font-size: 18px; flex: 1 1 140px; justify-content: center }
+.schedule th, .schedule td { text-align: center; min-width: 96px }
+.schedule th.l, .schedule td.l { text-align: left; min-width: 150px }
+.schedule th.r, .schedule td.r { text-align: right; min-width: 64px }
+.schedule th.today { background: var(--accent-soft); color: var(--accent) }
+.shift-cell { cursor: pointer; vertical-align: top; padding: 6px 4px }
+.shift-cell:hover { background: var(--surface-2) }
+.shift-chip { display: block; width: 100%; margin: 0 0 3px; padding: 5px 6px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--accent-soft); color: var(--ink); font: 600 12px/1.25 inherit; cursor: pointer; text-align: center }
+.shift-chip small { display: block; font-weight: 500; color: var(--muted) }
+.shift-chip:hover { border-color: var(--accent) }
+.add-hint { color: var(--line-2); font-size: 18px; opacity: 0; transition: opacity .15s }
+.shift-cell:hover .add-hint, .shift-cell:focus-within .add-hint { opacity: 1 }
+@media (hover: none) { .add-hint { opacity: .5 } }
+.vmeta .field.wide { width: 280px; max-width: 100% }
+/* US sales add PO#, ship-to and an early-pay hint; give the customer card the full row */
+.vhead.stack { grid-template-columns: 1fr }
+.vmeta .early-pay { padding-bottom: 10px }
