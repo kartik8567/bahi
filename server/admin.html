@@ -101,7 +101,7 @@ function render() {
   const list = shops.filter(x => (!q || (x.name + ' ' + x.phone + ' ' + x.id).toLowerCase().includes(q)) &&
     (!f || (f === 'trial' && x.status === 'trial') || (f === 'active' && x.status === 'active' && x.plan !== 'trial') || (f === 'soon' && !x.locked && x.daysLeft <= 7 && x.validUntil < 4102444800000) || (f === 'lapsed' && x.locked)))
   $('rows').replaceChildren(...(list.length ? list.map(x => h('tr', {},
-    h('td', {}, h('b', {}, x.name), h('div', { class: 'muted mono' }, x.id + (x.phone ? ' · ' + x.phone : ''))),
+    h('td', {}, h('b', {}, x.name), h('div', { class: 'muted mono' }, x.id + (x.phone ? ' · ' + x.phone : '') + (x.ref ? ' · ref ' + x.ref : ''))),
     h('td', {}, x.planLabel),
     h('td', {}, h('span', { class: 'pill ' + x.status }, x.status === 'trial' ? `Trial · ${Math.max(x.daysLeft, 0)}d left` : x.status === 'grace' ? 'Grace period' : x.status === 'active' ? 'Active' : x.status === 'suspended' ? 'Suspended' : 'Expired')),
     h('td', {}, fmt(x.validUntil), x.validUntil < 4102444800000 && x.daysLeft >= 0 ? h('div', { class: 'muted' }, x.daysLeft + ' days') : ''),

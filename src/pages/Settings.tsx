@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { db, getMeta, requestPersistence, saveRecord, setMeta } from '../lib/db'
 import { STATES, validGstin } from '../lib/format'
+import { REGIONS, REGION_LIST, setRegion, type RegionCode } from '../lib/region'
 import { INDUSTRIES, defaultBusiness, starterItems } from '../lib/industry'
 import { useBusiness } from '../lib/hooks'
 import { backupJson, downloadTemplate, exportEverything, importWorkbook, lastBackupAt, removeUnusedItems, restoreJson } from '../lib/io'
@@ -18,6 +19,9 @@ const HOSTED = /^https?:$/.test(location.protocol) && !/^5\d{3}$/.test(location.
 
 export function BusinessForm({ initial, onSaved, compact }: { initial: Business; onSaved?: (c: SetupChoices) => void; compact?: boolean }) {
   const [b, setB] = useState<Business>(initial)
+  const rg = REGIONS[b.region ?? 'IN']
+  const IN = rg.indiaDocs
+  setRegion(rg.code) // labels and number formats follow the country picked here, even before it is saved
   const [starter, setStarter] = useState(true)
   const [cloud, setCloud] = useState(HOSTED)
   const set = (p: Partial<Business>) => setB(x => ({ ...x, ...p }))
@@ -25,13 +29,13 @@ export function BusinessForm({ initial, onSaved, compact }: { initial: Business;
   const toggle = (k: keyof Features) => set({ features: { ...b.features, [k]: !b.features[k] } })
   async function save() {
     if (!b.name.trim()) { document.querySelector<HTMLInputElement>('input[data-biz-name]')?.focus(); return toast('Business name is required', 'bad') }
-    if (!validGstin(b.gstin)) return toast('GSTIN looks wrong', 'bad')
-    if (b.pincode && !/^[1-9]\d{5}$/.test(b.pincode)) return toast('PIN code must be 6 digits', 'bad')
-    if (b.einvoice && !b.gstin) return toast('E-invoicing needs your GSTIN', 'bad')
+    if (IN && !validGstin(b.gstin)) return toast('GSTIN looks wrong', 'bad')
+    if (IN && b.pincode && !/^[1-9]\d{5}$/.test(b.pincode)) return toast('PIN code must be 6 digits', 'bad')
+    if (IN && b.einvoice && !b.gstin) return toast('E-invoicing needs your GSTIN', 'bad')
     await saveRecord('business', { ...b, gstin: b.gstin.trim().toUpperCase() })
     if (initial.updatedAt) await audit('settings.change', 'Business details', '')
     toast('Business details saved')
-    onSaved?.({ starter: starter && !initial.updatedAt, cloud })
+    onSaved?.({ starter: starter && IN && !initial.updatedAt, cloud })
   }
   return (
     <div>
@@ -51,30 +55,35 @@ export function BusinessForm({ initial, onSaved, compact }: { initial: Business;
         </div>
       )}
       <div className="form-grid">
+        <Field label="Country" span={2} hint={initial.updatedAt ? 'The country is fixed once you start billing, because it sets the currency and tax.' : rg.note || undefined}>
+          <select disabled={!!initial.updatedAt} value={rg.code} onChange={e => { const c = e.target.value as RegionCode; set({ region: c, stateCode: c === 'IN' ? '05' : '', gstin: '' }) }}>
+            {REGION_LIST.map(r => <option key={r.code} value={r.code}>{r.name} · {r.symbol} · {r.taxName}</option>)}
+          </select>
+        </Field>
         <Field label="Business name" span={2}><input data-biz-name aria-invalid={false} value={b.name} onChange={e => set({ name: e.target.value })} placeholder="As printed on your bills" /></Field>
         <Field label="Phone"><input value={b.phone} onChange={e => set({ phone: e.target.value })} /></Field>
-        <Field label="State">
+        {IN && <Field label="State">
           <select value={b.stateCode} onChange={e => set({ stateCode: e.target.value })}>{STATES.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select>
-        </Field>
-        <Field label="GSTIN" hint={validGstin(b.gstin) ? 'Leave empty if not registered' : <span className="bad-t">Not a valid GSTIN: check every character (15 in total)</span>}><input aria-invalid={!validGstin(b.gstin)} value={b.gstin} onChange={e => { const g = e.target.value.toUpperCase(); set({ gstin: g, ...(validGstin(g) && g && STATES.some(([c]) => c === g.slice(0, 2)) ? { stateCode: g.slice(0, 2) } : {}) }) }} /></Field>
+        </Field>}
+        <Field label={rg.taxIdLabel} hint={!IN || validGstin(b.gstin) ? rg.taxIdHint : <span className="bad-t">Not a valid GSTIN: check every character (15 in total)</span>}><input aria-invalid={IN && !validGstin(b.gstin)} value={b.gstin} onChange={e => { const g = e.target.value.toUpperCase(); set({ gstin: g, ...(IN && validGstin(g) && g && STATES.some(([c]) => c === g.slice(0, 2)) ? { stateCode: g.slice(0, 2) } : {}) }) }} /></Field>
         {b.features.drugLicence && <Field label="Drug licence nos." span={2}><input value={b.dlNo} onChange={e => set({ dlNo: e.target.value })} placeholder="20B: … , 21B: …" /></Field>}
         <Field label="Default credit days"><input type="number" value={b.defaultCreditDays} onChange={e => set({ defaultCreditDays: Number(e.target.value) || 0 })} /></Field>
         <Field label="Address" span={2}><input value={b.address} onChange={e => set({ address: e.target.value })} /></Field>
         <Field label="City / town"><input value={b.city ?? ''} onChange={e => set({ city: e.target.value })} /></Field>
-        <Field label="PIN code"><input inputMode="numeric" maxLength={6} value={b.pincode ?? ''} onChange={e => set({ pincode: e.target.value.replace(/\D/g, '') })} /></Field>
+        <Field label={rg.postcodeLabel}><input inputMode={IN ? 'numeric' : 'text'} maxLength={IN ? 6 : 10} value={b.pincode ?? ''} onChange={e => set({ pincode: IN ? e.target.value.replace(/\D/g, '') : e.target.value })} /></Field>
         {!compact && <>
-          <div className="span4">
+          {IN && <div className="span4">
             <label className="check"><input type="checkbox" checked={!!b.einvoice} onChange={() => set({ einvoice: !b.einvoice })} /> E-invoicing applies to me</label>
             <div className="hint">Turn on if your turnover crossed ₹5 crore in any year since 2017-18. B2B bills and credit notes then need an IRN; Bahi prepares the upload file and prints the IRN and QR.</div>
-          </div>
+          </div>}
           <Field label="Email" span={2}><input value={b.email} onChange={e => set({ email: e.target.value })} /></Field>
-          <Field label="Bank / UPI details (printed on bills)" span={2}><input value={b.bankDetails} onChange={e => set({ bankDetails: e.target.value })} /></Field>
+          <Field label={IN ? 'Bank / UPI details (printed on bills)' : 'Bank details (printed on bills)'} span={2}><input value={b.bankDetails} onChange={e => set({ bankDetails: e.target.value })} /></Field>
           <Field label="Terms printed on bills" span={4}><input value={b.terms} onChange={e => set({ terms: e.target.value })} /></Field>
         </>}
       </div>
       {compact && (
         <div className="setup-opts">
-          {INDUSTRIES[b.industry].catalog.length > 0 && (
+          {IN && INDUSTRIES[b.industry].catalog.length > 0 && (
             <label className="check"><input type="checkbox" checked={starter} onChange={e => setStarter(e.target.checked)} />
               <span>Start with {INDUSTRIES[b.industry].catalog.length} typical {INDUSTRIES[b.industry].label.toLowerCase()} items<small className="muted">With HSN, GST and pack sizes filled in. Edit or delete any of them. Check GST rates with your CA.</small></span></label>
           )}

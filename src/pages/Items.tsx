@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveRecord, uid } from '../lib/db'
-import { fmtDate, fmtExpiry, money, monthsToExpiry, packText, qty as fq } from '../lib/format'
+import { fmtDate, fmtExpiry, money, monthsToExpiry, packText, qty as fq, sym } from '../lib/format'
+import { region } from '../lib/region'
 import { INDUSTRIES } from '../lib/industry'
 import { useBusiness, useItems, useStockByItem } from '../lib/hooks'
 import { batchesFor, VT } from '../lib/post'
 import type { Business, Item } from '../lib/types'
 import { audit, can } from '../lib/auth'
 import { Meter } from '../charts'
-import { Empty, Field, Icon, Missing, Modal, PageHead, Stat, Tabs, go, numIn, toast } from '../ui'
+import { Empty, Field, Icon, Missing, Modal, PageHead, Stat, TaxRate, Tabs, go, numIn, toast } from '../ui'
 
 type ItemEditorProps = { item?: Item; initialName?: string; onClose: (i?: Item) => void }
 /** Waits for the shop settings first: the defaults (unit, batch tracking) depend on them and are only read once. */
@@ -20,7 +21,7 @@ export function ItemEditor(props: ItemEditorProps) {
 function ItemEditorForm({ item, initialName = '', onClose, biz }: ItemEditorProps & { biz: Business }) {
   const units = INDUSTRIES[biz?.industry ?? 'general'].units
   const [it, setIt] = useState<Item>(() => item ? { ...item } : {
-    id: uid('i'), updatedAt: 0, deviceId: '', name: initialName, sku: '', barcode: '', hsn: '', gstRate: INDUSTRIES[biz?.industry ?? 'general'].catalog[0]?.[3] ?? 18, unit: units[0], company: '',
+    id: uid('i'), updatedAt: 0, deviceId: '', name: initialName, sku: '', barcode: '', hsn: '', gstRate: region().indiaDocs ? INDUSTRIES[biz?.industry ?? 'general'].catalog[0]?.[3] ?? 18 : region().defaultRate, unit: units[0], company: '',
     category: '', mrp: 0, purchaseRate: 0, saleRate: 0, wholesaleRate: 0, reorderLevel: 0, rack: '', trackBatch: !!biz?.features.batches,
     packSize: 0, packUnit: INDUSTRIES[biz?.industry ?? 'general'].packUnit,
   })
@@ -41,14 +42,14 @@ function ItemEditorForm({ item, initialName = '', onClose, biz }: ItemEditorProp
         <Field label="Item name" span={2}><input autoFocus value={it.name} onChange={e => set({ name: e.target.value })} placeholder="e.g. Paracetamol 650 Tab (15s)" /></Field>
         <Field label="Company / brand"><input value={it.company} onChange={e => set({ company: e.target.value })} /></Field>
         <Field label="Unit"><input list="units" value={it.unit} onChange={e => set({ unit: e.target.value })} /><datalist id="units">{units.map(u => <option key={u}>{u}</option>)}</datalist></Field>
-        <Field label="HSN code"><input value={it.hsn} inputMode="numeric" onChange={e => set({ hsn: e.target.value.replace(/\D/g, '') })} /></Field>
-        <Field label="GST %"><select value={it.gstRate} onChange={e => set({ gstRate: numIn(e.target.value) })}>{[0, 0.25, 3, 5, 12, 18, 28, 40].map(g => <option key={g} value={g}>{g}%</option>)}</select></Field>
+        {region().indiaDocs && <Field label="HSN code"><input value={it.hsn} inputMode="numeric" onChange={e => set({ hsn: e.target.value.replace(/\D/g, '') })} /></Field>}
+        <Field label={region().taxName + ' %'}><TaxRate value={it.gstRate} onChange={n => set({ gstRate: n })} /></Field>
         <Field label="Barcode"><input value={it.barcode} onChange={e => set({ barcode: e.target.value })} placeholder="Scan here" /></Field>
         <Field label="Rack / location"><input value={it.rack} onChange={e => set({ rack: e.target.value })} /></Field>
-        {biz?.features.mrp && <Field label="MRP (₹)"><input type="number" step="any" value={it.mrp || ''} onChange={e => set({ mrp: numIn(e.target.value) })} /></Field>}
-        {costs && <Field label="Purchase rate (₹)" hint="Before GST"><input type="number" step="any" value={it.purchaseRate || ''} onChange={e => set({ purchaseRate: numIn(e.target.value) })} /></Field>}
-        <Field label="Wholesale rate (₹)" hint={margin !== null && costs ? `Before GST · ${margin}% margin` : 'B2B, before GST'}><input type="number" step="any" value={it.wholesaleRate || ''} onChange={e => set({ wholesaleRate: numIn(e.target.value) })} /></Field>
-        <Field label="Retail rate (₹)" hint="Counter sale, incl. GST"><input type="number" step="any" value={it.saleRate || ''} onChange={e => set({ saleRate: numIn(e.target.value) })} /></Field>
+        {biz?.features.mrp && <Field label={`MRP (${sym()})`}><input type="number" step="any" value={it.mrp || ''} onChange={e => set({ mrp: numIn(e.target.value) })} /></Field>}
+        {costs && <Field label={`Purchase rate (${sym()})`} hint={`Before ${region().taxName}`}><input type="number" step="any" value={it.purchaseRate || ''} onChange={e => set({ purchaseRate: numIn(e.target.value) })} /></Field>}
+        <Field label={`Wholesale rate (${sym()})`} hint={margin !== null && costs ? `Before ${region().taxName} · ${margin}% margin` : `B2B, before ${region().taxName}`}><input type="number" step="any" value={it.wholesaleRate || ''} onChange={e => set({ wholesaleRate: numIn(e.target.value) })} /></Field>
+        <Field label={`Retail rate (${sym()})`} hint={`Counter sale, incl. ${region().taxName}`}><input type="number" step="any" value={it.saleRate || ''} onChange={e => set({ saleRate: numIn(e.target.value) })} /></Field>
         <Field label="Reorder level" hint="Alert when stock falls to this"><input type="number" value={it.reorderLevel || ''} onChange={e => set({ reorderLevel: numIn(e.target.value) })} /></Field>
         <Field label="Category"><input list="cats" value={it.category} onChange={e => set({ category: e.target.value })} /><datalist id="cats">{INDUSTRIES[biz?.industry ?? 'general'].categories.map(c => <option key={c}>{c}</option>)}</datalist></Field>
         <Field label={`Units in one ${it.packUnit || 'pack'}`} hint={it.packSize && it.packSize > 1 ? `Sell by the ${it.packUnit || 'pack'} or loose ${it.unit}. Stock shows both.` : 'Leave empty if you only sell loose'}><input type="number" min="0" value={it.packSize || ''} onChange={e => set({ packSize: numIn(e.target.value) })} placeholder="e.g. 24" /></Field>
@@ -150,7 +151,7 @@ export function ItemDetail({ id }: { id: string }) {
   const soldQty = moves.filter(m => m.type === 'sale').reduce((a, m) => a - m.qty, 0)
   return (
     <div>
-      <PageHead title={item.name} back="stock" sub={`${item.company}${item.hsn ? ' · HSN ' + item.hsn : ''} · GST ${item.gstRate}%`}
+      <PageHead title={item.name} back="stock" sub={`${item.company}${item.hsn ? ' · HSN ' + item.hsn : ''} · ${region().taxName} ${item.gstRate}%`}
         actions={can('items') && <button className="btn" onClick={() => setEditing(true)}><Icon name="edit" /> Edit item</button>} />
       <div className="stats">
         <Stat label="In stock" value={`${fq(total)} ${item.unit}`} tone={total <= 0 ? 'bad' : total <= item.reorderLevel ? 'warn' : 'good'} sub={`Reorder at ${item.reorderLevel}`} />

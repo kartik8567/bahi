@@ -105,9 +105,19 @@ export function startSyncLoop() {
   db.outbox.hook('updating', () => { scheduleSync() })
 }
 
+/** A partner link looks like https://app/?ref=CA-NEHA. Remember the code so it is sent when the shop signs up. */
+export function captureRef() {
+  try {
+    const r = new URLSearchParams(location.search).get('ref')
+    if (r && /^[A-Za-z0-9_-]{1,32}$/.test(r)) localStorage.setItem('bahi-ref', r)
+  } catch { /* storage blocked: no referral, nothing else breaks */ }
+}
+
 export async function registerShop(url: string, name: string): Promise<SyncConfig> {
+  let ref = ''
+  try { ref = localStorage.getItem('bahi-ref') || '' } catch { /* ignore */ }
   const res = await fetch(url.replace(/\/$/, '') + '/api/shops', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, ref }),
   })
   if (!res.ok) throw new Error(await res.text())
   const { shopId, key, subscription } = await res.json()

@@ -37,6 +37,9 @@ try {
   const a = await J('/api/shops', { name: 'Shree Medical', phone: '9876500000' })
   ok('sign-up works', a.status === 201 && a.shopId && a.key, a)
   ok('sign-up is a 14-day trial', a.subscription.status === 'trial' && a.subscription.plan === 'trial' && a.subscription.daysLeft === 14, a.subscription)
+  const rf = await J('/api/shops', { name: 'Partner Referred', ref: 'CA-NEHA<script>' })
+  const lst = await J('/api/admin/shops', undefined, A)
+  ok('referral code is stored, cleaned, and shown to the admin', lst.shops.find(s => s.id === rf.shopId)?.ref === 'CA-NEHAscript' && lst.shops.find(s => s.id === a.shopId)?.ref === '', lst.shops.map(s => s.ref))
   const s1 = await J('/api/sync', { since: 0, changes: [rec('i1')] }, sh(a))
   ok('trial shop can sync', s1.applied === 1 && s1.subscription.status === 'trial' && !s1.subscription.locked, s1)
   ok('renew link carries the shop id', s1.subscription.payUrl === 'https://pay.example/r?shop=' + a.shopId, s1.subscription.payUrl)
@@ -119,7 +122,7 @@ try {
 
   // 11. summary numbers
   const sum = (await J('/api/admin/shops', undefined, A)).summary
-  ok('summary counts customers', sum.total === 3, sum)
+  ok('summary counts customers', sum.total === 4, sum)
   ok('MRR = starter 499 + business 999', sum.mrr === 1498, sum.mrr)
   ok('payments are recorded', sum.collectedThisMonth === 998 + 499 + 999 + 999, sum.collectedThisMonth)
 

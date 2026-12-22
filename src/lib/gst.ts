@@ -1,4 +1,5 @@
 import { r2 } from './format'
+import { region } from './region'
 import type { Line, Totals } from './types'
 
 /** Compute one line. Free qty is never charged. */
@@ -35,11 +36,13 @@ export function calcTotals(lines: Line[], interState: boolean): Totals {
     const { cgst, sgst } = splitTax(l.tax)
     cgstP += Math.round(cgst * 100); sgstP += Math.round(sgst * 100)
   }
-  const cgst = interState ? 0 : cgstP / 100
-  const sgst = interState ? 0 : sgstP / 100
-  const igst = interState ? r2(tax) : 0
+  // Outside India there is one tax (VAT or sales tax), kept in the 'igst' field, and bills total to the cent or penny
+  const single = interState || !region().split
+  const cgst = single ? 0 : cgstP / 100
+  const sgst = single ? 0 : sgstP / 100
+  const igst = single ? r2(tax) : 0
   const exact = r2(taxable + cgst + sgst + igst)
-  const total = Math.round(exact)
+  const total = region().roundToUnit ? Math.round(exact) : exact
   return {
     gross: r2(gross), discount: r2(discount), taxable: r2(taxable),
     cgst, sgst, igst, roundOff: r2(total - exact), total,
@@ -48,6 +51,7 @@ export function calcTotals(lines: Line[], interState: boolean): Totals {
 
 /** Tax summary grouped by HSN + rate, used on invoices and GSTR-1 HSN table. */
 export function hsnSummary(lines: Line[], interState: boolean) {
+  interState = interState || !region().split
   const map = new Map<string, { hsn: string; rate: number; qty: number; taxable: number; cgst: number; sgst: number; igst: number }>()
   for (const l of lines) {
     const k = l.hsn + '|' + l.gstRate
@@ -59,4 +63,15 @@ export function hsnSummary(lines: Line[], interState: boolean) {
     map.set(k, row)
   }
   return [...map.values()]
+}
+
+/** Net and tax per rate, for VAT and sales-tax invoices (the equivalent of the HSN table). */
+export function rateSummary(lines: Line[]) {
+  const map = new Map<number, { rate: number; taxable: number; tax: number }>()
+  for (const l of lines) {
+    const row = map.get(l.gstRate) ?? { rate: l.gstRate, taxable: 0, tax: 0 }
+    row.taxable = r2(row.taxable + l.taxable); row.tax = r2(row.tax + l.tax)
+    map.set(l.gstRate, row)
+  }
+  return [...map.values()].sort((a, b) => b.rate - a.rate)
 }

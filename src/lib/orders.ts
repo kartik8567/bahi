@@ -6,7 +6,7 @@
 // expiry first) and anything short is noted.
 import { db, getMeta, saveRecord, setMeta, uid } from './db'
 import { actor, audit, requirePerm } from './auth'
-import { fyCode, monthsToExpiry, r2, today } from './format'
+import { fyCode, money0, monthsToExpiry, r2, today } from './format'
 import { calcLine } from './gst'
 import { batchesFor, deviceCode, lastRate } from './post'
 import type { Item, Line, Order, OrderLine, Party, Route, Visit, VisitOutcome, Voucher } from './types'
@@ -95,7 +95,7 @@ export async function saveOrder(o: Order) {
   if (!rec.lines.length) throw new Error('Add at least one item')
   if (isNew) rec.no = await takeOrderNo(rec.date)
   const saved = await saveRecord('orders', rec)
-  await audit(isNew ? 'order.create' : 'order.edit', saved.no, `${saved.partyName} · ₹${saved.estTotal.toFixed(0)}`)
+  await audit(isNew ? 'order.create' : 'order.edit', saved.no, `${saved.partyName} · ${money0(saved.estTotal)}`)
   await logVisit({ routeId: saved.routeId, partyId: saved.partyId, partyName: saved.partyName, outcome: 'order', orderId: saved.id, amount: saved.estTotal })
   return saved
 }

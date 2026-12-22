@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../lib/db'
-import { addDays, fmtDate, fmtExpiry, money, qty as fq, today } from '../lib/format'
+import { addDays, fmtDate, fmtExpiry, money, qty as fq, sym, today } from '../lib/format'
+import { region } from '../lib/region'
 import { useBalances, useBusiness, useParties } from '../lib/hooks'
 import { cancelVoucher, newVoucher, openBills, peekNumber, saveVoucher, TYPE_PERM, VT } from '../lib/post'
 import { invoiceHtml, printVoucher, whatsappLink } from '../lib/print'
@@ -79,7 +80,7 @@ export function MoneyForm({ type }: { type: 'receipt' | 'payment' | 'expense' })
               <datalist id="exp-cats">{EXPENSES.map(c => <option key={c}>{c}</option>)}</datalist>
             </Field>
           )}
-          <Field label="Amount (₹)" span={2} hint={party && Math.abs(bal) > 0 ? <><button className="link" onClick={() => set({ amount: Math.abs(bal) })}>Full balance {money(Math.abs(bal))}</button>{over > 0.005 && <span className="warn-t"> · {money(over)} more than {type === 'receipt' ? 'they owe' : 'you owe'}, the extra is kept as an advance</span>}</> : party && v.amount > 0 ? <span className="warn-t">Nothing is owed yet, so this is kept as an advance</span> : undefined}>
+          <Field label={`Amount (${sym()})`} span={2} hint={party && Math.abs(bal) > 0 ? <><button className="link" onClick={() => set({ amount: Math.abs(bal) })}>Full balance {money(Math.abs(bal))}</button>{over > 0.005 && <span className="warn-t"> · {money(over)} more than {type === 'receipt' ? 'they owe' : 'you owe'}, the extra is kept as an advance</span>}</> : party && v.amount > 0 ? <span className="warn-t">Nothing is owed yet, so this is kept as an advance</span> : undefined}>
             <input type="number" step="any" className="big" value={v.amount || ''} onChange={e => set({ amount: numIn(e.target.value) })} />
           </Field>
           <Field label="Date"><input type="date" value={v.date} max={today()} onChange={e => set({ date: e.target.value })} /></Field>
@@ -150,7 +151,7 @@ export function VoucherView({ id }: { id: string }) {
         <>
           <div className="card table-wrap"><table className="list">
             <thead><tr><th className="l">Item</th>{biz?.features.batches && <th className="l">Batch</th>}{biz?.features.expiry && <th className="l">Exp</th>}<th className="r">Qty</th>
-              {biz?.features.freeQty && <th className="r">Free</th>}<th className="r">Rate</th><th className="r">Disc</th><th className="r">GST</th><th className="r">Amount</th></tr></thead>
+              {biz?.features.freeQty && <th className="r">Free</th>}<th className="r">Rate</th><th className="r">Disc</th><th className="r">{region().taxName}</th><th className="r">Amount</th></tr></thead>
             <tbody>{v.lines.map((l, i) => (
               <tr key={i} className="click" onClick={() => go('item/' + l.itemId)}><td className="l">{l.name}<div className="muted small">{l.hsn && 'HSN ' + l.hsn}</div></td>
                 {biz?.features.batches && <td className="l mono">{l.batchNo}</td>}{biz?.features.expiry && <td className="l">{fmtExpiry(l.expiry)}</td>}
@@ -160,7 +161,7 @@ export function VoucherView({ id }: { id: string }) {
           </table></div>
           <div className="stats">
             <Stat label="Taxable value" value={money(v.totals.taxable)} />
-            <Stat label={v.interState ? 'IGST' : 'CGST + SGST'} value={money(v.totals.cgst + v.totals.sgst + v.totals.igst)} />
+            <Stat label={region().split ? (v.interState ? 'IGST' : 'CGST + SGST') : region().taxName} value={money(v.totals.cgst + v.totals.sgst + v.totals.igst)} />
             <Stat label="Bill total" value={money(v.totals.total)} />
             <Stat label="Paid at billing" value={money(v.paid)} sub={v.paid ? v.mode + (v.ref ? ' · ' + v.ref : '') : 'On credit'} tone={v.paid >= v.totals.total ? 'good' : 'warn'} />
           </div>
@@ -172,7 +173,7 @@ export function VoucherView({ id }: { id: string }) {
           {v.notes && <Stat label="Notes" value={<span className="small">{v.notes}</span>} />}
         </div>
       )}
-      {biz && can('edocs') && (!v.partyId || party) && <EDocsPanel key={`${v.updatedAt}|${party?.updatedAt ?? ''}`} v={v} biz={biz} party={party} />}
+      {biz && region().indiaDocs && can('edocs') && (!v.partyId || party) && <EDocsPanel key={`${v.updatedAt}|${party?.updatedAt ?? ''}`} v={v} biz={biz} party={party} />}
       {party && <p><a href={'#/party/' + party.id}>Open {party.name}'s ledger →</a></p>}
       {preview && (
         <details className="preview" open={trade}>

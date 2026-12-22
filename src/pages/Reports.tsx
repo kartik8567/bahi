@@ -4,12 +4,14 @@ import { db } from '../lib/db'
 import { addDays, daysBetween, fmtDate, fmtExpiry, fyStart, money, monthsToExpiry, qty as fq, r2, today } from '../lib/format'
 import { useBusiness } from '../lib/hooks'
 import { exportGstr1 } from '../lib/io'
+import { exportSalesCsv } from '../lib/accounting'
 import { openBills } from '../lib/post'
 import { EDocsReport } from './EDocs'
 import Insights from './Insights'
 import { can } from '../lib/auth'
 import { SplitBar } from '../charts'
-import { Empty, Icon, PageHead, Stat, Tabs, go, query } from '../ui'
+import { Empty, Icon, PageHead, Stat, Tabs, go, query, toast } from '../ui'
+import { region } from '../lib/region'
 
 type Tab = 'sales' | 'charts' | 'edocs' | 'outstanding' | 'expiry' | 'profit'
 
@@ -25,9 +27,9 @@ export default function Reports() {
   ]
   return (
     <div>
-      <PageHead title="Reports" sub="GST, charts, collections, expiry and profit" />
+      <PageHead title="Reports" sub={`${region().taxName}, charts, collections, expiry and profit`} />
       <div className="toolbar">
-        <Tabs value={tab} onChange={setTab} tabs={([['sales', 'Sales & GST'], ['charts', 'Charts'], ['edocs', 'E-invoice & e-way'], ['outstanding', 'Outstanding'], ['expiry', 'Expiry & returns'], ['profit', 'Profit']] as [Tab, string][]).filter(([t]) => (t !== 'expiry' || biz?.features.expiry) && (t !== 'edocs' || can('edocs')) && (t !== 'profit' || can('see_costs')))} />
+        <Tabs value={tab} onChange={setTab} tabs={([['sales', `Sales & ${region().taxName}`], ['charts', 'Charts'], ['edocs', 'E-invoice & e-way'], ['outstanding', 'Outstanding'], ['expiry', 'Expiry & returns'], ['profit', 'Profit']] as [Tab, string][]).filter(([t]) => (t !== 'expiry' || biz?.features.expiry) && (t !== 'edocs' || (can('edocs') && region().indiaDocs)) && (t !== 'profit' || can('see_costs')))} />
         {(tab === 'sales' || tab === 'edocs' || tab === 'profit') && (
           <div className="row gap wrap">
             <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From" />
@@ -62,18 +64,21 @@ function SalesGst({ from, to }: { from: string; to: string }) {
   return (
     <>
       <div className="stats">
-        <Stat label="Sales (incl. GST)" value={money(sum(sales, 'total'))} sub={`${sales.length} invoices · ${returns.length} credit notes`} />
-        <Stat label="B2B taxable" value={money(sum(b2b, 'taxable'))} sub={`${b2b.length} invoices to GSTIN holders`} />
+        <Stat label={`Sales (incl. ${region().taxName})`} value={money(sum(sales, 'total'))} sub={`${sales.length} invoices · ${returns.length} credit notes`} />
+        <Stat label="B2B taxable" value={money(sum(b2b, 'taxable'))} sub={`${b2b.length} invoices to ${region().taxIdLabel} holders`} />
         <Stat label="B2C taxable" value={money(sum(b2c, 'taxable'))} sub={`${b2c.length} invoices`} />
-        <Stat label="Net GST payable (approx.)" value={money(outTax - inTax)} sub={`Output ${money(outTax)} − input ${money(inTax)}`} tone={outTax - inTax > 0 ? 'warn' : 'good'} />
+        <Stat label={`Net ${region().taxName} payable (approx.)`} value={money(outTax - inTax)} sub={`Output ${money(outTax)} − input ${money(inTax)}`} tone={outTax - inTax > 0 ? 'warn' : 'good'} />
       </div>
       <div className="row gap wrap">
-        <button className="btn primary" onClick={() => exportGstr1(from, to)}><Icon name="download" /> GSTR-1 workbook<span className="hide-sm"> (B2B, B2CL, B2CS, CDNR, HSN, Docs)</span></button>
-        <span className="muted small">Share with your CA or upload via the GST offline tool. Always review before filing.</span>
+        {region().indiaDocs && <button className="btn primary" onClick={() => exportGstr1(from, to)}><Icon name="download" /> GSTR-1 workbook<span className="hide-sm"> (B2B, B2CL, B2CS, CDNR, HSN, Docs)</span></button>}
+        {!region().indiaDocs && (['xero', 'quickbooks'] as const).map(f => (
+          <button key={f} className="btn primary" onClick={async () => { const n = await exportSalesCsv(from, to, f); toast(n ? `${n} invoice${n > 1 ? 's' : ''} exported. Map the account codes and tax types when you import.` : 'No invoices in this period', n ? undefined : 'bad') }}><Icon name="download" /> {f === 'xero' ? 'Xero' : 'QuickBooks'} CSV</button>
+        ))}
+        <span className="muted small">{region().indiaDocs ? 'Share with your CA or upload via the GST offline tool. Always review before filing.' : `Share the sales register with your accountant. This is a guide, not a ${region().taxName} return: always review before filing.`}</span>
       </div>
       <h3 className="sec">Tax by rate</h3>
       <div className="card table-wrap"><table className="list">
-        <thead><tr><th className="l">GST rate</th><th className="r">Taxable value</th><th className="r">Tax</th></tr></thead>
+        <thead><tr><th className="l">{region().taxName} rate</th><th className="r">Taxable value</th><th className="r">Tax</th></tr></thead>
         <tbody>{[...byRate.entries()].sort((a, b) => a[0] - b[0]).map(([rate, x]) => (
           <tr key={rate}><td className="l">{rate}%</td><td className="r num">{money(x.taxable)}</td><td className="r num">{money(x.tax)}</td></tr>
         ))}</tbody>
@@ -81,11 +86,11 @@ function SalesGst({ from, to }: { from: string; to: string }) {
       <h3 className="sec">Sales register</h3>
       {sales.length === 0 ? <Empty title="No sales in this period" /> : (
         <div className="card table-wrap"><table className="list">
-          <thead><tr><th className="l">Date</th><th className="l">Invoice</th><th className="l">Party</th><th className="l hide-sm">GSTIN</th><th className="r">Taxable</th><th className="r hide-sm">CGST</th><th className="r hide-sm">SGST</th><th className="r hide-sm">IGST</th><th className="r">Total</th></tr></thead>
+          <thead><tr><th className="l">Date</th><th className="l">Invoice</th><th className="l">Party</th><th className="l hide-sm">{region().taxIdLabel}</th><th className="r">{region().split ? 'Taxable' : 'Net'}</th>{region().split ? <><th className="r hide-sm">CGST</th><th className="r hide-sm">SGST</th><th className="r hide-sm">IGST</th></> : <th className="r hide-sm">{region().taxName}</th>}<th className="r">Total</th></tr></thead>
           <tbody>{sales.sort((a, b) => a.date.localeCompare(b.date)).map(v => (
             <tr key={v.id} className="click" onClick={() => go('voucher/' + v.id)}>
               <td className="l">{fmtDate(v.date)}</td><td className="l mono">{v.no}</td><td className="l">{v.partyName}</td><td className="l mono hide-sm">{v.partyGstin}</td>
-              <td className="r num">{money(v.totals.taxable)}</td><td className="r num hide-sm">{money(v.totals.cgst)}</td><td className="r num hide-sm">{money(v.totals.sgst)}</td><td className="r num hide-sm">{money(v.totals.igst)}</td><td className="r num"><b>{money(v.totals.total)}</b></td>
+              <td className="r num">{money(v.totals.taxable)}</td>{region().split ? <><td className="r num hide-sm">{money(v.totals.cgst)}</td><td className="r num hide-sm">{money(v.totals.sgst)}</td><td className="r num hide-sm">{money(v.totals.igst)}</td></> : <td className="r num hide-sm">{money(v.totals.igst)}</td>}<td className="r num"><b>{money(v.totals.total)}</b></td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -224,7 +229,7 @@ function Profit({ from, to }: { from: string; to: string }) {
   return (
     <>
       <div className="stats">
-        <Stat label="Sales (before GST)" value={money(data.revenue)} sub={`${money(data.revenue / days)} a day`} />
+        <Stat label={`Sales (before ${region().taxName})`} value={money(data.revenue)} sub={`${money(data.revenue / days)} a day`} />
         <Stat label="Gross profit" value={money(gross)} sub={data.revenue ? `${Math.round((gross / data.revenue) * 1000) / 10}% margin` : ''} tone={gross >= 0 ? 'good' : 'bad'} />
         <Stat label="Expenses" value={money(data.expenses)} />
         <Stat label="Net profit" value={money(net)} tone={net >= 0 ? 'good' : 'bad'} sub="Before tax, at batch cost" />

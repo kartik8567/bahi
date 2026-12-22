@@ -1,6 +1,7 @@
 import { db } from './db'
 import { amountInWords, fmtDate, fmtExpiry, money, qty, stateName } from './format'
-import { hsnSummary } from './gst'
+import { hsnSummary, rateSummary } from './gst'
+import { region, taxRows, waNumber } from './region'
 import { VT } from './post'
 import type { Voucher } from './types'
 
@@ -17,9 +18,11 @@ export async function invoiceHtml(v: Voucher): Promise<string> {
   const f = biz.features
   const trade = v.lines.length > 0
   const title = v.type === 'sale' && !v.partyGstin ? (v.channel === 'b2c' ? 'TAX INVOICE (B2C)' : 'TAX INVOICE') : TITLE[v.type]
-  const hsn = trade ? hsnSummary(v.lines, v.interState) : []
+  const R = region(), IN = R.indiaDocs
+  const hsn = trade && IN ? hsnSummary(v.lines, v.interState) : []
+  const byRate = trade && !IN ? rateSummary(v.lines) : []
   const rows = v.lines.map((l, i) => `<tr>
-    <td>${i + 1}</td><td class="l">${esc(l.name)}</td><td>${esc(l.hsn)}</td>
+    <td>${i + 1}</td><td class="l">${esc(l.name)}</td>${IN ? `<td>${esc(l.hsn)}</td>` : ''}
     ${f.batches ? `<td>${esc(l.batchNo)}</td>` : ''}${f.expiry ? `<td>${fmtExpiry(l.expiry)}</td>` : ''}
     ${f.mrp ? `<td class="r">${l.mrp ? l.mrp.toFixed(2) : ''}</td>` : ''}
     <td class="r">${qty(l.qty)} ${esc(l.unit)}</td>${f.freeQty ? `<td class="r">${l.free ? qty(l.free) : ''}</td>` : ''}
@@ -52,40 +55,43 @@ export async function invoiceHtml(v: Voucher): Promise<string> {
   <div class="row" style="border-bottom:1px solid #333">
     <div><h1>${esc(biz.name)}</h1><div class="muted">${esc(biz.address)}</div>
       <div>Phone: ${esc(biz.phone)}${biz.email ? ' · ' + esc(biz.email) : ''}</div>
-      ${biz.gstin ? `<div><b>GSTIN:</b> ${esc(biz.gstin)} · State: ${esc(stateName(biz.stateCode))} (${biz.stateCode})</div>` : ''}
+      ${biz.gstin ? `<div><b>${esc(R.taxIdLabel)}:</b> ${esc(biz.gstin)}${IN ? ` · State: ${esc(stateName(biz.stateCode))} (${biz.stateCode})` : ''}</div>` : ''}
       ${f.drugLicence && biz.dlNo ? `<div><b>D.L. No:</b> ${esc(biz.dlNo)}</div>` : ''}</div>
     <div style="flex:.7"><div><b>${VT[v.type].label} No:</b> ${esc(v.no)}</div><div><b>Date:</b> ${fmtDate(v.date)}</div>
       ${trade && v.type === 'sale' && party ? `<div><b>Due date:</b> ${fmtDate(new Date(new Date(v.date).getTime() + party.creditDays * 864e5).toISOString().slice(0, 10))}</div>` : ''}
-      ${trade ? `<div><b>Place of supply:</b> ${esc(stateName(v.placeOfSupply || biz.stateCode))} (${v.placeOfSupply || biz.stateCode})</div><div><b>Reverse charge:</b> No</div>` : ''}
+      ${trade && IN ? `<div><b>Place of supply:</b> ${esc(stateName(v.placeOfSupply || biz.stateCode))} (${v.placeOfSupply || biz.stateCode})</div><div><b>Reverse charge:</b> No</div>` : ''}
       ${v.ref ? `<div><b>Ref:</b> ${esc(v.ref)}</div>` : ''}</div>
   </div>
   <div class="row" style="border-bottom:1px solid #333"><div>
     <div class="muted">${v.type === 'purchase' || v.type === 'purchase_return' || v.type === 'payment' ? 'Supplier' : 'Billed to'}</div>
     <b>${esc(v.partyName || (v.type === 'expense' ? v.category : 'Walk-in customer'))}</b>
     ${party ? `<div>${esc(party.address)}${party.city ? ', ' + esc(party.city) : ''}</div><div>Phone: ${esc(party.phone)}</div>
-      ${party.gstin ? `<div><b>GSTIN:</b> ${esc(party.gstin)}</div>` : `<div>State: ${esc(stateName(party.stateCode))} (${party.stateCode})</div>`}
+      ${party.gstin ? `<div><b>${esc(R.taxIdLabel)}:</b> ${esc(party.gstin)}</div>` : IN ? `<div>State: ${esc(stateName(party.stateCode))} (${party.stateCode})</div>` : ''}
+      ${party.taxExempt ? '<div><b>Tax-exempt customer (resale)</b></div>' : ''}
       ${f.drugLicence && party.dlNo ? `<div><b>D.L. No:</b> ${esc(party.dlNo)}</div>` : ''}` : ''}
   </div></div>
-  ${trade ? `<table><thead><tr><th>#</th><th class="l">Item</th><th>HSN</th>${f.batches ? '<th>Batch</th>' : ''}${f.expiry ? '<th>Exp</th>' : ''}
-    ${f.mrp ? '<th>MRP</th>' : ''}<th>Qty</th>${f.freeQty ? '<th>Free</th>' : ''}<th>Rate</th><th>Disc</th><th>GST</th><th>Taxable</th><th>Amount</th></tr></thead>
+  ${trade ? `<table><thead><tr><th>#</th><th class="l">Item</th>${IN ? '<th>HSN</th>' : ''}${f.batches ? '<th>Batch</th>' : ''}${f.expiry ? '<th>Exp</th>' : ''}
+    ${f.mrp ? '<th>MRP</th>' : ''}<th>Qty</th>${f.freeQty ? '<th>Free</th>' : ''}<th>Rate</th><th>Disc</th><th>${esc(R.taxName)}</th><th>${IN ? 'Taxable' : 'Net'}</th><th>Amount</th></tr></thead>
     <tbody>${rows}</tbody></table>
   <div class="row" style="border-top:1px solid #333">
-    <div><table><thead><tr><th>HSN</th><th>Taxable</th>${v.interState ? '<th>IGST</th>' : '<th>CGST</th><th>SGST</th>'}</tr></thead><tbody>
+    <div>${IN ? `<table><thead><tr><th>HSN</th><th>Taxable</th>${v.interState ? '<th>IGST</th>' : '<th>CGST</th><th>SGST</th>'}</tr></thead><tbody>
       ${hsn.map(h => `<tr><td>${esc(h.hsn)} @${h.rate}%</td><td class="r">${h.taxable.toFixed(2)}</td>${v.interState ? `<td class="r">${h.igst.toFixed(2)}</td>` : `<td class="r">${h.cgst.toFixed(2)}</td><td class="r">${h.sgst.toFixed(2)}</td>`}</tr>`).join('')}
-    </tbody></table>
-    <p><b>${esc(amountInWords(total))}</b></p>
+    </tbody></table>` : `<table><thead><tr><th>${esc(R.taxName)} rate</th><th>Net</th><th>${esc(R.taxName)}</th></tr></thead><tbody>
+      ${byRate.map(r => `<tr><td>${r.rate}%</td><td class="r">${r.taxable.toFixed(2)}</td><td class="r">${r.tax.toFixed(2)}</td></tr>`).join('')}
+    </tbody></table>`}
+    ${IN ? `<p><b>${esc(amountInWords(total))}</b></p>` : ''}
     ${biz.bankDetails && v.type === 'sale' ? `<div class="muted">Bank: ${esc(biz.bankDetails)}</div>` : ''}</div>
     <div style="flex:.6"><table class="tot">
       <tr><td>Gross</td><td class="r">${money(t.gross)}</td></tr>
       ${t.discount ? `<tr><td>Discount</td><td class="r">-${money(t.discount)}</td></tr>` : ''}
-      <tr><td>Taxable value</td><td class="r">${money(t.taxable)}</td></tr>
-      ${v.interState ? `<tr><td>IGST</td><td class="r">${money(t.igst)}</td></tr>` : `<tr><td>CGST</td><td class="r">${money(t.cgst)}</td></tr><tr><td>SGST</td><td class="r">${money(t.sgst)}</td></tr>`}
-      <tr><td>Round off</td><td class="r">${t.roundOff.toFixed(2)}</td></tr>
+      <tr><td>${IN ? 'Taxable value' : 'Net total'}</td><td class="r">${money(t.taxable)}</td></tr>
+      ${taxRows(t, v.interState).map(r => `<tr><td>${esc(r.label)}</td><td class="r">${money(r.amount)}</td></tr>`).join('')}
+      ${R.roundToUnit ? `<tr><td>Round off</td><td class="r">${t.roundOff.toFixed(2)}</td></tr>` : ''}
       <tr class="grand"><td>Total</td><td class="r">${money(t.total)}</td></tr>
       ${v.paid ? `<tr><td>Paid (${esc(v.mode)})</td><td class="r">${money(v.paid)}</td></tr><tr><td>Balance</td><td class="r">${money(t.total - v.paid)}</td></tr>` : ''}
     </table></div></div>`
     : `<div style="padding:12px 8px"><p>Amount: <b class="grand">${money(v.amount)}</b> by ${esc(v.mode)}${v.ref ? ' · ' + esc(v.ref) : ''}${v.chequeDate ? ' · cheque date ' + fmtDate(v.chequeDate) : ''}</p>
-      <p><b>${esc(amountInWords(v.amount))}</b></p>${v.notes ? `<p>${esc(v.notes)}</p>` : ''}</div>`}
+      ${IN ? `<p><b>${esc(amountInWords(v.amount))}</b></p>` : ''}${v.notes ? `<p>${esc(v.notes)}</p>` : ''}</div>`}
   <div class="row" style="border-top:1px solid #333"><div class="muted">${esc(biz.terms)}</div>
     <div style="flex:.6;text-align:right">For <b>${esc(biz.name)}</b><div class="sign"></div>Authorised signatory</div></div>
   </div></body></html>`
@@ -110,7 +116,5 @@ export function printHtml(html: string) {
 
 /** WhatsApp share: works on desktop (web.whatsapp) and Android, no API key needed. */
 export function whatsappLink(phone: string, text: string) {
-  const digits = phone.replace(/\D/g, '')
-  const to = digits.length === 10 ? '91' + digits : digits
-  return `https://wa.me/${to}?text=${encodeURIComponent(text)}`
+  return `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(text)}`
 }

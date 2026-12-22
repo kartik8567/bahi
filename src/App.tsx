@@ -18,6 +18,7 @@ import { getLang, setLang, useLang } from './i18n'
 import Settings, { Onboarding } from './pages/Settings'
 import VoucherForm from './pages/VoucherForm'
 import { SubBanner } from './pages/Plan'
+import { setRegion } from './lib/region'
 import { Icon, Toasts, go, useRoute } from './ui'
 
 const NAV: [string, string, string, string][] = [
@@ -115,6 +116,9 @@ export default function App() {
   useEffect(() => { if (users) void refreshUsers(users) }, [users])
   // the 'onboarded' flag is set only after setup / sample data / join has fully finished
   const onboarded = useLiveQuery(async () => (await db.meta.get('onboarded'))?.value === true && !!(await db.business.get('biz')), [])
+  // currency, tax names and number format follow the shop's country; set before the pages below render
+  const country = useLiveQuery(async () => (await db.business.get('biz'))?.region ?? 'IN', [])
+  if (country) setRegion(country)
   const [moreOpen, setMoreOpen] = useState(false)
 
   useEffect(() => {

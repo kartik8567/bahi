@@ -1,3 +1,4 @@
+import { region } from './lib/region'
 import { money } from './lib/format'
 
 type Tone = 'good' | 'warn' | 'bad' | 'info'
@@ -52,6 +53,12 @@ export function SplitBar({ parts }: { parts: Slice[] }) {
 /** ₹12,400 → 12.4k; ₹1,25,000 → 1.25L, to fit above a narrow bar. */
 export function compact(n: number) {
   const a = Math.abs(n)
+  if (!region().indiaDocs) { // million / billion style outside India
+    if (a >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B'
+    if (a >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M'
+    if (a >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
+    return String(Math.round(n))
+  }
   if (a >= 10000000) return (n / 10000000).toFixed(1).replace(/\.0$/, '') + 'Cr'
   if (a >= 100000) return (n / 100000).toFixed(1).replace(/\.0$/, '') + 'L'
   if (a >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k'

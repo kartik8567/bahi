@@ -1,3 +1,4 @@
+import type { RegionCode } from './region'
 // Core data model. Every synced record carries id / updatedAt / deviceId / deleted
 // so any device can merge with any other (last-writer-wins per record), while
 // stock and money are never stored as mutable counters: they are derived from
@@ -28,8 +29,9 @@ export type Business = Synced & {
   pincode?: string
   phone: string
   email: string
-  gstin: string
-  stateCode: string // 2-digit GST state code
+  gstin: string // the tax ID: GSTIN in India, VAT number in the UK and EU, EIN in the US
+  stateCode: string // 2-digit GST state code (India only)
+  region?: RegionCode // country; missing means India
   dlNo: string // drug licence numbers (pharma)
   einvoice?: boolean // AATO above the e-invoice limit: B2B bills need an IRN
   lockMinutes?: number // staff mode: lock the screen after this many idle minutes (0 = never)
@@ -81,6 +83,7 @@ export type Party = Synced & {
   email: string
   gstin: string
   stateCode: string
+  taxExempt?: boolean // resale / tax-exempt customer: no tax is charged on their bills
   address: string
   city: string
   pincode?: string
@@ -143,6 +146,7 @@ export type Voucher = Synced & {
   partyId: string // '' for walk-in / expense
   partyName: string // snapshot (also used for walk-in name)
   partyGstin: string
+  taxExempt?: boolean // party buys tax-free (resale customer): every line is charged at 0%
   channel: 'b2b' | 'b2c'
   interState: boolean
   placeOfSupply: string

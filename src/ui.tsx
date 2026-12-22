@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { Meter } from './charts'
 import { fmtExpiry, parseExpiry } from './lib/format'
+import { region } from './lib/region'
 
 // ---------- tiny hash router ----------
 export function useRoute(): string[] {
@@ -232,3 +233,11 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
 }
 
 export const numIn = (v: string) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0 }
+
+/** Tax rate picker: the country's usual rates, or a free number where rates vary by place (US sales tax). */
+export function TaxRate({ value, onChange, className }: { value: number; onChange: (n: number) => void; className?: string }) {
+  const r = region()
+  if (r.freeRate) return <input className={className ?? 'w-sm'} type="number" step="any" min={0} value={value || ''} placeholder="0" onChange={e => onChange(numIn(e.target.value))} />
+  const opts = r.rates.includes(value) ? r.rates : [...r.rates, value].sort((a, b) => b - a)
+  return <select className={className} value={value} onChange={e => onChange(numIn(e.target.value))}>{opts.map(g => <option key={g} value={g}>{g}</option>)}</select>
+}

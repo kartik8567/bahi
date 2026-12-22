@@ -1,16 +1,17 @@
-const inr = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const inr0 = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 })
-const num = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 })
+import { formats, region } from './region'
 
-export const money = (n: number) => (n < 0 ? '−₹' : '₹') + inr.format(Math.abs(n || 0))
-export const money0 = (n: number) => (n < 0 ? '-₹' : '₹') + inr0.format(Math.abs(Math.round(n || 0)))
-export const qty = (n: number) => num.format(n || 0)
+// Amounts follow the shop's country: ₹ with lakh/crore grouping in India, £ $ € elsewhere.
+export const money = (n: number) => (n < 0 ? '−' : '') + formats().money.format(Math.abs(n || 0))
+export const money0 = (n: number) => (n < 0 ? '-' : '') + formats().money0.format(Math.abs(Math.round(n || 0)))
+export const qty = (n: number) => formats().num.format(n || 0)
+/** The currency symbol on its own, for labels like "Rate (₹)". */
+export const sym = () => region().symbol
 /** "2 case 4 bottle" for items sold by the case and loose. Returns '' when the item has no pack or the quantity is less than one pack. */
 export function packText(q: number, it?: { packSize?: number; packUnit?: string; unit: string }): string {
   const p = it?.packSize ?? 0
   if (!it || p <= 1 || Math.abs(q) < p) return ''
   const packs = Math.trunc(q / p), rest = Math.round((Math.abs(q) - Math.abs(packs) * p) * 1000) / 1000
-  return `${packs} ${it.packUnit || 'pack'}${rest ? ` ${num.format(rest)} ${it.unit}` : ''}`
+  return `${packs} ${it.packUnit || 'pack'}${rest ? ` ${formats().num.format(rest)} ${it.unit}` : ''}`
 }
 export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
@@ -67,15 +68,17 @@ export function monthsToExpiry(expiry: string, from = today()): number {
   return (y - fy) * 12 + (m - fm)
 }
 
-/** Indian financial year label, e.g. 2026-12-20 -> "2627" */
+/** Financial year label for invoice numbers: "2627" for an April-start year (India, UK), "26" for a calendar year. */
 export function fyCode(date: string): string {
   const [y, m] = date.split('-').map(Number)
-  const start = m >= 4 ? y : y - 1
-  return String(start).slice(2) + String(start + 1).slice(2)
+  const fm = region().fyMonth
+  const start = m >= fm ? y : y - 1
+  return fm === 1 ? String(start).slice(2) : String(start).slice(2) + String(start + 1).slice(2)
 }
 export function fyStart(date: string): string {
   const [y, m] = date.split('-').map(Number)
-  return `${m >= 4 ? y : y - 1}-04-01`
+  const fm = region().fyMonth
+  return `${m >= fm ? y : y - 1}-${String(fm).padStart(2, '0')}-01`
 }
 
 const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve',

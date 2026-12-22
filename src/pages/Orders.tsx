@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveRecord } from '../lib/db'
 import { actor, can, useSession } from '../lib/auth'
-import { addDays, fmtDate, money, qty as fq, today } from '../lib/format'
+import { addDays, fmtDate, money, qty as fq, sym, today } from '../lib/format'
+import { region } from '../lib/region'
 import { useBalances, useBusiness, useItems, useParties, useStockByItem } from '../lib/hooks'
 import {
   DAYS, NO_ORDER_REASONS, cancelOrder, dayReport, deleteRoute, logVisit, myRoutes, newOrder, newRoute, orderEstimate,
@@ -208,7 +209,7 @@ export function OrderForm({ id }: { id: string }) {
                   {editable && <button className="btn icon ghost" aria-label={'Remove ' + l.name} onClick={() => setO(x => x && { ...x, lines: x.lines.filter((_, j) => j !== i) })}><Icon name="x" size={16} /></button>}
                 </div>
                 <div className="oline-meta muted small">
-                  <span className={s < l.qty + l.free ? 'bad-t' : ''}>Stock {fq(s)} {l.unit}</span> · ₹{l.rate.toFixed(2)} + {l.gstRate}% GST
+                  <span className={s < l.qty + l.free ? 'bad-t' : ''}>Stock {fq(s)} {l.unit}</span> · {sym()}{l.rate.toFixed(2)} + {l.gstRate}% {region().taxName}
                 </div>
                 <div className="oline-ctrl">
                   <div className="stepper">
@@ -228,7 +229,7 @@ export function OrderForm({ id }: { id: string }) {
       )}
       <Field label="Note for the office"><input disabled={!editable} value={o.notes} placeholder="Delivery time, scheme asked for…" onChange={e => setO(x => x && { ...x, notes: e.target.value })} /></Field>
       <div className="order-foot">
-        <span>Estimate <b>{money(est)}</b> <small className="muted">incl. GST · {o.lines.length} {o.lines.length === 1 ? 'item' : 'items'}</small></span>
+        <span>Estimate <b>{money(est)}</b> <small className="muted">incl. {region().taxName} · {o.lines.length} {o.lines.length === 1 ? 'item' : 'items'}</small></span>
         {editable && <button className="btn primary" disabled={busy || !o.lines.length} onClick={save}>{o.no ? 'Save changes' : 'Save order'}</button>}
         {open && o.no && (o.salesmanId === me.id || can('routes')) && <button className="btn ghost" onClick={async () => { try { await cancelOrder(o); toast('Order cancelled'); go('orders') } catch (e) { toast((e as Error).message, 'bad') } }}>Cancel order</button>}
       </div>

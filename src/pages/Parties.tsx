@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveRecord, uid } from '../lib/db'
-import { fmtDate, money, STATES, validGstin } from '../lib/format'
+import { fmtDate, money, STATES, sym, validGstin } from '../lib/format'
+import { region } from '../lib/region'
 import { useBalances, useBusiness, useParties } from '../lib/hooks'
 import { openBills, postPartyOpening, VT } from '../lib/post'
 import { whatsappLink } from '../lib/print'
@@ -23,12 +24,13 @@ function PartyEditorForm({ party, initialName = '', defaultType = 'customer', on
     priceTier: 'wholesale', openingBalance: 0, notes: '',
   })
   const set = (patch: Partial<Party>) => setP(x => ({ ...x, ...patch }))
-  const gstOk = validGstin(p.gstin)
+  const IN = region().indiaDocs
+  const gstOk = !IN || validGstin(p.gstin)
   const terms = can('credit_terms')
   async function save() {
     if (!p.name.trim()) return toast('Name is required', 'bad')
     if (!gstOk) return toast('GSTIN looks wrong (15 characters, e.g. 05ABCDE1234F1Z5)', 'bad')
-    if (p.pincode && !/^[1-9]\d{5}$/.test(p.pincode)) return toast('PIN code must be 6 digits', 'bad')
+    if (IN && p.pincode && !/^[1-9]\d{5}$/.test(p.pincode)) return toast('PIN code must be 6 digits', 'bad')
     if (!can('parties')) return toast('You are not allowed to add or edit parties', 'bad')
     if (party && !can('credit_terms') && (party.creditDays !== p.creditDays || party.creditLimit !== p.creditLimit || party.openingBalance !== p.openingBalance)) return toast('You are not allowed to change credit terms', 'bad')
     const saved = await saveRecord('parties', { ...p, name: p.name.trim(), gstin: p.gstin.trim().toUpperCase() })
@@ -48,25 +50,25 @@ function PartyEditorForm({ party, initialName = '', defaultType = 'customer', on
           </select>
         </Field>
         <Field label="Phone (WhatsApp)"><input inputMode="tel" value={p.phone} onChange={e => set({ phone: e.target.value })} /></Field>
-        <Field label="GSTIN" hint={!gstOk ? <span className="bad-t">Not a valid GSTIN: check every character (15 in total)</span> : 'Leave empty if unregistered'}>
-          <input aria-invalid={!gstOk} value={p.gstin} onChange={e => { const g = e.target.value.toUpperCase(); set({ gstin: g, ...(validGstin(g) && g && STATES.some(([c]) => c === g.slice(0, 2)) ? { stateCode: g.slice(0, 2) } : {}) }) }} />
+        <Field label={region().taxIdLabel} hint={!gstOk ? <span className="bad-t">Not a valid GSTIN: check every character (15 in total)</span> : region().taxIdHint}>
+          <input aria-invalid={!gstOk} value={p.gstin} onChange={e => { const g = e.target.value.toUpperCase(); set({ gstin: g, ...(IN && validGstin(g) && g && STATES.some(([c]) => c === g.slice(0, 2)) ? { stateCode: g.slice(0, 2) } : {}) }) }} />
         </Field>
-        <Field label="State">
+        {IN ? <Field label="State">
           <select value={p.stateCode} onChange={e => set({ stateCode: e.target.value })}>{STATES.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select>
-        </Field>
+        </Field> : <Field label="Tax-exempt customer" hint="Resale customers: no tax is charged on their bills"><label className="check"><input type="checkbox" checked={!!p.taxExempt} onChange={e => set({ taxExempt: e.target.checked })} /> Do not charge {region().taxName}</label></Field>}
         <Field label="City / area"><input value={p.city} onChange={e => set({ city: e.target.value })} /></Field>
-        <Field label="PIN code"><input inputMode="numeric" maxLength={6} value={p.pincode ?? ''} onChange={e => set({ pincode: e.target.value.replace(/\D/g, '') })} /></Field>
+        <Field label={region().postcodeLabel}><input inputMode={IN ? 'numeric' : 'text'} maxLength={IN ? 6 : 10} value={p.pincode ?? ''} onChange={e => set({ pincode: IN ? e.target.value.replace(/\D/g, '') : e.target.value })} /></Field>
         <Field label="Address" span={2}><input value={p.address} onChange={e => set({ address: e.target.value })} /></Field>
-        <Field label="Distance (km)" hint="For e-way bills"><input type="number" value={p.distanceKm || ''} onChange={e => set({ distanceKm: numIn(e.target.value) })} /></Field>
+        {IN && <Field label="Distance (km)" hint="For e-way bills"><input type="number" value={p.distanceKm || ''} onChange={e => set({ distanceKm: numIn(e.target.value) })} /></Field>}
         {biz?.features.drugLicence && <Field label="Drug licence no." span={2}><input value={p.dlNo} onChange={e => set({ dlNo: e.target.value })} placeholder="20B / 21B …" /></Field>}
         <Field label="Credit days"><input type="number" disabled={!terms} value={p.creditDays} onChange={e => set({ creditDays: numIn(e.target.value) })} /></Field>
-        <Field label="Credit limit (₹)" hint="0 = no limit"><input type="number" disabled={!terms} value={p.creditLimit || ''} onChange={e => set({ creditLimit: numIn(e.target.value) })} /></Field>
+        <Field label={`Credit limit (${sym()})`} hint="0 = no limit"><input type="number" disabled={!terms} value={p.creditLimit || ''} onChange={e => set({ creditLimit: numIn(e.target.value) })} /></Field>
         <Field label="Price list">
           <select value={p.priceTier} onChange={e => set({ priceTier: e.target.value as Party['priceTier'] })}>
             <option value="wholesale">Wholesale rate</option><option value="retail">Retail rate</option>
           </select>
         </Field>
-        <Field label="Opening balance (₹)" hint="+ they owe you · − you owe them"><input type="number" disabled={!terms} value={p.openingBalance || ''} onChange={e => set({ openingBalance: numIn(e.target.value) })} /></Field>
+        <Field label={`Opening balance (${sym()})`} hint="+ they owe you · − you owe them"><input type="number" disabled={!terms} value={p.openingBalance || ''} onChange={e => set({ openingBalance: numIn(e.target.value) })} /></Field>
         <Field label="Notes" span={4}><input value={p.notes} onChange={e => set({ notes: e.target.value })} /></Field>
       </div>
       <div className="modal-foot">
@@ -104,12 +106,12 @@ export function PartiesPage() {
       </div>
       <div className="toolbar">
         <Tabs value={tab} onChange={setTab} tabs={[['customer', 'Customers'], ['supplier', 'Suppliers'], ['due', 'Money due']]} />
-        <input className="search" placeholder="Search name, city, phone, GSTIN" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="search" placeholder={`Search name, city, phone, ${region().taxIdLabel}`} value={q} onChange={e => setQ(e.target.value)} />
       </div>
       {list.length === 0 ? <Empty title="No parties here yet">{can('parties') && <button className="btn" onClick={() => setEditing('new')}>Add a party</button>}</Empty> : (
         <div className="card table-wrap">
           <table className="list">
-            <thead><tr><th className="l">Name</th><th className="l hide-sm">City</th><th className="l hide-sm">Phone</th><th className="l hide-sm">GSTIN</th><th className="r">Balance</th></tr></thead>
+            <thead><tr><th className="l">Name</th><th className="l hide-sm">City</th><th className="l hide-sm">Phone</th><th className="l hide-sm">{region().taxIdLabel}</th><th className="r">Balance</th></tr></thead>
             <tbody>{list.map(p => {
               const b = balances.get(p.id) ?? 0
               return (
@@ -151,7 +153,7 @@ export function PartyDetail({ id }: { id: string }) {
   return (
     <div>
       <PageHead title={party.name} back="parties"
-        sub={<>{party.city}{party.phone ? ' · ' + party.phone : ''}{party.gstin ? ' · GSTIN ' + party.gstin : ''}{party.dlNo ? ' · DL ' + party.dlNo : ''}</>}
+        sub={<>{party.city}{party.phone ? ' · ' + party.phone : ''}{party.gstin ? ' · ' + region().taxIdLabel + ' ' + party.gstin : ''}{party.dlNo ? ' · DL ' + party.dlNo : ''}</>}
         actions={<>
           {can('parties') && <button className="btn" onClick={() => setEditing(true)}><Icon name="edit" /> Edit</button>}
           {party.phone && balance > 0 && <a className="btn" href={whatsappLink(party.phone, reminder)} target="_blank" rel="noreferrer"><Icon name="share" /> Send reminder</a>}

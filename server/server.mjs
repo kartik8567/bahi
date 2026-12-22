@@ -58,7 +58,7 @@ db.exec(`
 `)
 // older databases: add the subscription columns once
 const cols = new Set(db.prepare('PRAGMA table_info(shops)').all().map(c => c.name))
-for (const [c, t] of [['plan', 'TEXT'], ['valid_until', 'INTEGER'], ['suspended', 'INTEGER DEFAULT 0'], ['phone', 'TEXT'], ['note', 'TEXT'], ['last_sync', 'INTEGER']])
+for (const [c, t] of [['plan', 'TEXT'], ['valid_until', 'INTEGER'], ['suspended', 'INTEGER DEFAULT 0'], ['phone', 'TEXT'], ['note', 'TEXT'], ['last_sync', 'INTEGER'], ['ref', 'TEXT']])
   if (!cols.has(c)) db.exec(`ALTER TABLE shops ADD COLUMN ${c} ${t}`)
 // shops that existed before plans were added keep working: they become Pro with no end date
 db.exec(`UPDATE shops SET plan = 'pro', valid_until = 4102444800000 WHERE plan IS NULL`)
@@ -117,13 +117,14 @@ function tooMany(ip, limit = 10) {
 const adminOk = req => ADMIN_KEY && safeEq(String(req.headers['x-admin-key'] || ''), ADMIN_KEY)
 const publicShop = r => {
   const sub = subscription(r)
-  return { id: r.id, name: r.name, phone: r.phone || '', note: r.note || '', createdAt: r.created_at, lastSync: r.last_sync || 0, records: r.records ?? 0, ...sub }
+  return { id: r.id, name: r.name, phone: r.phone || '', ref: r.ref || '', note: r.note || '', createdAt: r.created_at, lastSync: r.last_sync || 0, records: r.records ?? 0, ...sub }
 }
-function newShop(name, plan, validUntil, phone = '') {
+const cleanRef = r => String(r || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32)
+function newShop(name, plan, validUntil, phone = '', ref = '') {
   const shopId = 'shop_' + randomBytes(6).toString('hex')
   const key = randomBytes(18).toString('base64url')
-  db.prepare('INSERT INTO shops (id, name, key_hash, created_at, plan, valid_until, suspended, phone) VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
-    .run(shopId, String(name || 'My shop').slice(0, 120), hash(key), Date.now(), plan, validUntil, String(phone).slice(0, 20))
+  db.prepare('INSERT INTO shops (id, name, key_hash, created_at, plan, valid_until, suspended, phone, ref) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)')
+    .run(shopId, String(name || 'My shop').slice(0, 120), hash(key), Date.now(), plan, validUntil, String(phone).slice(0, 20), cleanRef(ref))
   return { shopId, key }
 }
 
@@ -232,8 +233,8 @@ createServer(async (req, res) => {
     if (path === '/api/shops' && req.method === 'POST') {
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim()
       if (tooMany(ip)) return send(res, 429, { error: 'Too many sign-ups from here. Try again in an hour.' })
-      const { name, phone } = await body(req)
-      const out = newShop(name, 'trial', Date.now() + TRIAL_DAYS * DAY, phone)
+      const { name, phone, ref } = await body(req)
+      const out = newShop(name, 'trial', Date.now() + TRIAL_DAYS * DAY, phone, ref)
       return send(res, 201, { ...out, subscription: subscription(q.shop.get(out.shopId)) })
     }
     // ---- sync ----
