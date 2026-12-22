@@ -21,6 +21,8 @@
   button { padding:8px 13px; border:1px solid #cfd8d3; border-radius:8px; background:#fff; cursor:pointer; color:var(--ink) }
   button:hover { background:#f0f4f2 } button.primary { background:var(--accent); border-color:var(--accent); color:#fff } button.primary:hover { background:#0c5a42 }
   button.sm { padding:4px 9px; font-size:12px } button.danger { color:var(--bad) }
+  button.danger.solid { background:var(--bad); border-color:var(--bad); color:#fff } button.danger.solid:hover { background:#9b2c22 }
+  button:disabled { opacity:.45; cursor:not-allowed } p.alert { color:var(--bad); font-weight:600 }
   table { width:100%; border-collapse:collapse } th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; padding:9px 10px; border-bottom:1px solid var(--line); background:#fafbfa; white-space:nowrap }
   td { padding:10px; border-bottom:1px solid var(--line); vertical-align:middle } tr:last-child td { border-bottom:0 }
   .tablewrap { overflow-x:auto; padding:0 }
@@ -86,7 +88,7 @@ async function api(path, body) {
   const r = await fetch('/api/admin/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-admin-key': KEY, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
   const j = await r.json().catch(() => ({}))
   if (r.status === 401) { sessionStorage.removeItem('bahi-admin'); show(false); throw new Error('Wrong admin key') }
-  if (!r.ok) throw new Error(j.error || r.statusText)
+  if (!r.ok) { const err = new Error(j.error || r.statusText); err.code = j.code; err.payments = j.payments; throw err }
   return j
 }
 function toast(t) { const e = h('div', { class: 'toast' }, t); document.body.append(e); setTimeout(() => e.remove(), 2600) }
@@ -114,7 +116,8 @@ function render() {
       h('button', { class: 'sm primary', onclick: () => payDialog(x) }, 'Record payment'),
       h('button', { class: 'sm', onclick: () => editDialog(x) }, 'Edit'),
       h('button', { class: 'sm', onclick: () => resetKey(x) }, 'New key'),
-      h('button', { class: 'sm ' + (x.status === 'suspended' ? '' : 'danger'), onclick: () => suspend(x) }, x.status === 'suspended' ? 'Reactivate' : 'Suspend'))),
+      h('button', { class: 'sm ' + (x.status === 'suspended' ? '' : 'danger'), onclick: () => suspend(x) }, x.status === 'suspended' ? 'Reactivate' : 'Suspend'),
+      h('button', { class: 'sm danger', onclick: () => deleteDialog(x) }, 'Delete…'))),
   )) : [h('tr', {}, h('td', { colspan: 7, class: 'empty' }, shops.length ? 'No customers match.' : 'No customers yet. They appear here when someone starts the app, or add one yourself.'))]))
   const name = Object.fromEntries(shops.map(x => [x.id, x.name]))
   $('pays').replaceChildren(...(payments.length ? payments.map(p => h('tr', {}, h('td', {}, new Date(p.at).toLocaleString('en-IN')), h('td', {}, name[p.shop_id] || p.shop_id), h('td', {}, plans[p.plan]?.label || p.plan), h('td', { class: 'r' }, p.months), h('td', { class: 'r' }, money(p.amount, p.currency)), h('td', {}, p.source)))
@@ -153,6 +156,21 @@ function editDialog(x) {
       try { const v = $('vu').value; await api('shops/' + x.id, { name: $('n').value, phone: $('ph').value, plan: $('plan').value, note: $('nt').value, ...(v ? { validUntil: new Date(v + 'T23:59:59').getTime() } : {}) }); close(); toast('Saved'); load() } catch (e) { toast(e.message) } } }, 'Save')])
 }
 async function suspend(x) { try { await api('shops/' + x.id, { suspended: x.status !== 'suspended' }); toast(x.status === 'suspended' ? 'Reactivated' : 'Suspended: new records are paused'); load() } catch (e) { toast(e.message) } }
+function deleteDialog(x, payments = 0) {
+  const del = h('button', { class: 'danger solid', disabled: true, onclick: async () => {
+    try {
+      const r = await api('shops/' + x.id + '/delete', { confirm: $('cf').value, withPayments: payments > 0 })
+      close(); toast('Deleted ' + x.name + ' · ' + r.records + ' records' + (r.payments ? ' and ' + r.payments + ' payments' : '')); load()
+    } catch (e) { if (e.code === 'has_payments') { close(); deleteDialog(x, e.payments) } else toast(e.message) }
+  } }, payments ? 'Delete customer and payments' : 'Delete customer')
+  dialog('Delete ' + x.name + '?', [
+    h('p', {}, 'This permanently removes ' + x.name + ' and its ' + x.records.toLocaleString('en-IN') + ' synced records from this server. Their devices keep their own copy but can no longer sync or back up. It cannot be undone.'),
+    payments ? h('p', { class: 'alert' }, 'It also has ' + payments + ' recorded payment' + (payments > 1 ? 's' : '') + '. Deleting the customer removes ' + (payments > 1 ? 'them' : 'it') + ' from your payments list and revenue figures.') : null,
+    h('p', { class: 'muted' }, 'This is meant for test customers. To stop a real customer, use Suspend instead.'),
+    h('label', {}, 'Type the business name to confirm'), h('input', { id: 'cf', placeholder: x.name, autocomplete: 'off', oninput: () => { del.disabled = $('cf').value.trim() !== x.name.trim() } })].filter(Boolean),
+    [h('button', { onclick: close }, 'Cancel'), del])
+  $('cf').focus()
+}
 function resetKey(x) {
   dialog('Make a new key?', [h('p', {}, 'Every device of ' + x.name + ' will stop syncing until it is given the new key. Use this if the key was shared by mistake.')],
     [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => { try { const r = await api('shops/' + x.id + '/reset-key', {}); close(); secretDialog('New key', r.shopId, r.key) } catch (e) { toast(e.message) } } }, 'Make new key')])

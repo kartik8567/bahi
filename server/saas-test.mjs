@@ -155,5 +155,34 @@ try {
   const x = await J('/api/admin/shops', { name: '<img src=x onerror=alert(1)>', plan: 'trial' }, A)
   ok('weird shop names are accepted as plain text', x.status === 201)
   ok('empty name rejected by admin', (await J('/api/admin/shops', { name: '  ' }, A)).status === 400)
+  // 14. deleting a (test) customer
+  const dA = await J('/api/admin/shops', { name: 'Delete Me Traders', plan: 'trial' }, A)
+  await J('/api/sync', { since: 0, changes: [rec('d1'), rec('d2')] }, sh(dA))
+  const dC = await J('/api/admin/shops', { name: 'Keep Me Stores', plan: 'trial' }, A) // a bystander that must come through untouched
+  await J('/api/sync', { since: 0, changes: [rec('k1')] }, sh(dC))
+  const delUrl = id => '/api/admin/shops/' + id + '/delete'
+  const countBefore = (await J('/api/admin/shops', undefined, A)).shops.length
+  ok('delete needs the admin key', (await J(delUrl(dA.shopId), { confirm: 'Delete Me Traders' })).status === 401)
+  ok('delete without the typed name is refused', (await J(delUrl(dA.shopId), {}, A)).status === 400)
+  ok('delete with the wrong name is refused', (await J(delUrl(dA.shopId), { confirm: 'delete me' }, A)).status === 400)
+  ok('a refused delete leaves the shop and its records alone', (await J('/api/stats', undefined, sh(dA))).tables?.[0]?.n === 2)
+  ok('delete of an unknown shop is a 404', (await J(delUrl('shop_nope'), { confirm: 'x' }, A)).status === 404)
+  const gone = await J(delUrl(dA.shopId), { confirm: ' Delete Me Traders ' }, A)
+  ok('delete with the right name works and says what it removed', gone.status === 200 && gone.deleted === dA.shopId && gone.records === 2 && gone.payments === 0, gone)
+  ok('the shop is gone from the list', !(await J('/api/admin/shops', undefined, A)).shops.some(s => s.id === dA.shopId))
+  ok('its devices can no longer sync', (await J('/api/sync', { since: 0, changes: [] }, sh(dA))).status === 401)
+  ok('deleting twice is a 404', (await J(delUrl(dA.shopId), { confirm: 'Delete Me Traders' }, A)).status === 404)
+  ok('other shops keep their records', (await J('/api/stats', undefined, sh(dC))).tables?.[0]?.n === 1)
+  const dB = await J('/api/admin/shops', { name: 'Paid Test Co', plan: 'trial' }, A)
+  await J('/api/admin/shops/' + dB.shopId + '/payment', { amount: 499, months: 1, plan: 'starter' }, A)
+  const paidBefore = (await J('/api/admin/shops', undefined, A)).payments.length
+  const need = await J(delUrl(dB.shopId), { confirm: 'Paid Test Co' }, A)
+  ok('a shop with payments needs a second yes', need.status === 409 && need.code === 'has_payments' && need.payments === 1, need)
+  ok('and is still there after the refusal', (await J('/api/admin/shops', undefined, A)).shops.some(s => s.id === dB.shopId))
+  const both = await J(delUrl(dB.shopId), { confirm: 'Paid Test Co', withPayments: true }, A)
+  ok('with the second yes, shop and payments go', both.status === 200 && both.payments === 1, both)
+  const listAfterDelete = await J('/api/admin/shops', undefined, A)
+  ok('its payments are gone from the list', listAfterDelete.payments.length === paidBefore - 1 && !listAfterDelete.payments.some(p => p.shop_id === dB.shopId))
+  ok('only the shops asked for were removed (the first, then the second one that was added and removed)', listAfterDelete.shops.length === countBefore - 1, [listAfterDelete.shops.length, countBefore])
   done(failed ? 1 : 0)
 } catch (e) { console.log('CRASH', e); failed++; done(1) }

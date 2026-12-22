@@ -153,6 +153,10 @@ const q = {
   pays: db.prepare('SELECT * FROM payments ORDER BY at DESC LIMIT 200'),
   paidTotal: db.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE at >= ? AND COALESCE(currency, 'INR') = ?"),
   stats: db.prepare('SELECT tbl, COUNT(*) n FROM changes WHERE shop_id = ? GROUP BY tbl'),
+  payCount: db.prepare('SELECT COUNT(*) n FROM payments WHERE shop_id = ?'),
+  delChanges: db.prepare('DELETE FROM changes WHERE shop_id = ?'),
+  delPays: db.prepare('DELETE FROM payments WHERE shop_id = ?'),
+  delShop: db.prepare('DELETE FROM shops WHERE id = ?'),
 }
 
 function auth(req) {
@@ -335,7 +339,7 @@ createServer(async (req, res) => {
         const out = newShop(name, p, until, phone, '', currency)
         return send(res, 201, out)
       }
-      const m = path.match(/^\/api\/admin\/shops\/([\w-]+)(\/reset-key|\/payment)?$/)
+      const m = path.match(/^\/api\/admin\/shops\/([\w-]+)(\/reset-key|\/payment|\/delete)?$/)
       const shop = m && q.shop.get(m[1])
       if (m && !shop) return send(res, 404, { error: 'No such shop' })
       if (m && req.method === 'POST') {
@@ -343,6 +347,18 @@ createServer(async (req, res) => {
         if (m[2] === '/reset-key') {
           const key = randomBytes(18).toString('base64url'); q.setKey.run(hash(key), shop.id)
           return send(res, 200, { shopId: shop.id, key })
+        }
+        if (m[2] === '/delete') { // remove a customer for good (meant for test shops): the typed name must match, and recorded payments need a second yes
+          if (String(b.confirm ?? '').trim() !== String(shop.name).trim()) return send(res, 400, { error: 'Type the business name exactly to confirm' })
+          const paid = Number(q.payCount.get(shop.id).n)
+          if (paid > 0 && b.withPayments !== true) return send(res, 409, { error: 'This customer has ' + paid + ' recorded payment' + (paid > 1 ? 's' : ''), code: 'has_payments', payments: paid })
+          db.exec('BEGIN')
+          try {
+            const records = Number(q.delChanges.run(shop.id).changes), payments = Number(q.delPays.run(shop.id).changes)
+            q.delShop.run(shop.id); db.exec('COMMIT')
+            console.log(`admin deleted shop ${shop.id} (${shop.name}): ${records} records, ${payments} payments`)
+            return send(res, 200, { deleted: shop.id, records, payments })
+          } catch (e) { db.exec('ROLLBACK'); throw e }
         }
         if (m[2] === '/payment') { // you took money outside Razorpay (UPI, cash): record it and extend
           const months = Math.min(Math.max(parseInt(b.months) || 1, 1), 36)
