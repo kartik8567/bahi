@@ -10,7 +10,8 @@ export const US_EXACT: Record<string, string> = {
   'Sale return': 'Credit memo', 'Purchase return': 'Vendor credit', 'Sale returns': 'Credit memos',
   'Payment in': 'Payment received', 'Payment out': 'Payment made', 'Stock adjustment': 'Inventory adjustment',
   'Stock': 'Inventory', 'What to order': 'Reorder list', 'Reports & charts': 'Reports',
-  'Sell': 'Invoice', 'Buy': 'Purchase', 'My route': 'My deliveries', 'Orders': 'Sales orders',
+  'Sell': 'Invoice', 'Buy': 'Purchase', 'My route': 'Sales route', 'Orders': 'Sales orders',
+  'Buying': 'Purchasing', 'Count stock': 'Count inventory', 'Stock accuracy': 'Inventory accuracy', 'Stock lost': 'Inventory lost', 'Supplier credits': 'Vendor credits', 'Purchase entry': 'Vendor invoice',
   'Company': 'Brand', 'Godown': 'Warehouse', 'Rack': 'Bin', 'Expiry': 'Best-by', 'Expiry date': 'Best-by date', 'Batch': 'Lot', 'Batch no.': 'Lot no.', 'Batches': 'Lots',
   'Wholesale (B2B)': 'Wholesale', 'Counter (B2C)': 'Counter sale',
   'Books': 'Inventory & books',
@@ -31,7 +32,7 @@ const SUBS: [RegExp, string][] = [
 const matchCase = (m: string, to: string) => (m[0] === m[0].toUpperCase() && m[0] !== m[0].toLowerCase() ? to[0].toUpperCase() + to.slice(1) : to)
 
 /** Where word-level swaps are allowed: interface text, not records. */
-export const UI_TEXT = 'h1,h2,h3,h4,th,button,label,.lbl,.hint,.sub,.empty,.banner,.toast,legend,summary,.seg,.tabs,.chip,.hint-line,.kbd,.setup-opts,.choice'
+export const UI_TEXT = 'h1,h2,h3,h4,th,button,label,.lbl,.hint,.sub,.empty,.banner,.toast,legend,summary,.seg,.tabs,.chip,.hint-line,.kbd,.setup-opts,.choice,.ux,.panel-foot'
 
 export function usWording(raw: string, wordLevel: boolean): string {
   const core = raw.trim()

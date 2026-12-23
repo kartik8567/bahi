@@ -133,7 +133,7 @@ export function ItemsPage() {
             const s = stock.get(i.id) ?? 0
             return (
               <tr key={i.id} className="click" onClick={() => go('item/' + i.id)}>
-                <td className="l"><b>{i.name}</b>{expiring.has(i.id) && <span className="tag bad">expiry</span>}<div className="muted small">{region().freeRate ? [i.service ? 'Service' : itemIsTaxable(i) ? 'Taxable' : 'Not taxed', i.rack].filter(Boolean).join(' · ') : <>{i.hsn && 'HSN ' + i.hsn} · GST {i.gstRate}%{i.rack ? ' · ' + i.rack : ''}</>}</div></td>
+                <td className="l"><b>{i.name}</b>{expiring.has(i.id) && <span className="tag bad ux">expiry</span>}<div className="muted small">{region().freeRate ? [i.service ? 'Service' : itemIsTaxable(i) ? 'Taxable' : 'Not taxed', i.rack].filter(Boolean).join(' · ') : <>{i.hsn && 'HSN ' + i.hsn} · GST {i.gstRate}%{i.rack ? ' · ' + i.rack : ''}</>}</div></td>
                 <td className="l hide-sm">{i.company}</td>{biz?.features.mrp && <td className="r num hide-sm">{i.mrp ? i.mrp.toFixed(2) : ''}</td>}
                 <td className="r num hide-sm">{i.wholesaleRate.toFixed(2)}</td>
                 <td className={'r num ' + (i.service ? 'muted' : s <= 0 ? 'bad-t' : s <= i.reorderLevel ? 'warn-t' : '')}>{i.service ? <small className="muted">Service</small> : <><b>{fq(s)}</b> <small className="muted">{i.unit}</small>{packText(s, i) && <small className="pack-t">{packText(s, i)}</small>}{i.reorderLevel > 0 && <Meter value={s} max={i.reorderLevel * 3} tone={s <= 0 ? 'bad' : s <= i.reorderLevel ? 'warn' : 'good'} label={'Stock against reorder level ' + i.reorderLevel} />}</>}</td>

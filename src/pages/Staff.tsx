@@ -229,9 +229,13 @@ export function StaffSection() {
   if (!staffMode) return (<>
     <section className="card pad-lg">
       <h3 className="sec tight"><Icon name="users" /> Staff logins &amp; roles</h3>
-      <p className="muted">Right now anyone using this device can do everything. Turn on staff logins to give each person their own PIN and role:
-        billing staff who cannot see purchase rates or profit, a godown person who only enters purchases and stock, an accountant who handles payments and GST.
-        Every bill records who made, edited or cancelled it.</p>
+      {region().freeRate
+        ? <p className="muted">Right now anyone using this device can do everything. Turn on staff logins to give each person their own PIN and role:
+          sales staff who cannot see costs or profit, a warehouse person who only receives goods and counts inventory, a bookkeeper who handles payments and sales tax.
+          Every invoice records who made, edited or canceled it.</p>
+        : <p className="muted">Right now anyone using this device can do everything. Turn on staff logins to give each person their own PIN and role:
+          billing staff who cannot see purchase rates or profit, a godown person who only enters purchases and stock, an accountant who handles payments and GST.
+          Every bill records who made, edited or cancelled it.</p>}
       <button className="btn primary" onClick={() => setEnable(true)}>Turn on staff logins</button>
     </section>
     {enableDialog}

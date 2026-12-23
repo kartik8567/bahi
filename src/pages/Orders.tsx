@@ -7,12 +7,13 @@ import { region } from '../lib/region'
 import { useBalances, useBusiness, useItems, useParties, useStockByItem } from '../lib/hooks'
 import {
   DAYS, NO_ORDER_REASONS, cancelOrder, dayReport, deleteRoute, logVisit, myRoutes, newOrder, newRoute, orderEstimate,
-  peekOrderNo, pickList, quoteRate, saveOrder, saveRoute, weekday,
+  orderTaxRate, peekOrderNo, pickList, quoteRate, saveOrder, saveRoute, weekday,
 } from '../lib/orders'
 import { openBills } from '../lib/post'
+import { account, holdState } from '../lib/collect'
 import { printHtml } from '../lib/print'
 import type { Entry, Item, Order, OrderLine, Party, Route } from '../lib/types'
-import { Empty, Field, Icon, Modal, PageHead, Picker, Stat, Tabs, go, numIn, query, toast } from '../ui'
+import { Empty, Field, Icon, Modal, PageHead, NumInput, Picker, Stat, Tabs, go, query, toast } from '../ui'
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
 const seeAll = () => can('routes') || can('all_bills')
@@ -144,7 +145,7 @@ export function OrderForm({ id }: { id: string }) {
     const at = o!.lines.findIndex(l => l.itemId === it.id)
     if (at >= 0) return setLine(at, { qty: o!.lines[at].qty + 1 })
     const rate = await quoteRate(it, party!)
-    setO(x => x && { ...x, lines: [...x.lines, { itemId: it.id, name: it.name, unit: it.unit, qty: 1, free: 0, rate, discPct: 0, gstRate: it.gstRate }] })
+    setO(x => x && { ...x, lines: [...x.lines, { itemId: it.id, name: it.name, unit: it.unit, qty: 1, free: 0, rate, discPct: 0, gstRate: orderTaxRate(it, party!, biz) }] })
   }
   async function save() {
     if (busy) return
@@ -174,9 +175,11 @@ export function OrderForm({ id }: { id: string }) {
       <div className="chips mb">
         <span className="chip">Balance {money(balances.get(party.id) ?? 0)}</span>
         {overdue > 0 && <span className="chip bad">Overdue {money(overdue)}</span>}
+        {holdState(party, account(entries, party.creditDays).oldestDays, biz).held && <span className="chip bad">On credit hold: the invoice will need payment or a manager</span>}
         {party.creditLimit > 0 && <span className="chip">Limit {money(party.creditLimit)}</span>}
       </div>
       {o.shortNote && <div className="banner bad">Short when billed: {o.shortNote}</div>}
+      {o.rawText && <details className="card rawmsg"><summary>{o.source === 'usual' ? 'Repeat of their usual order' : 'Read from their message'}</summary><p>{o.rawText}</p></details>}
       {id === 'new' && (
         <div className="row gap wrap mb">
           {can('money_in') && <button className="btn" onClick={() => go(`new/receipt?party=${party.id}&visit=${o.routeId || '-'}`)}><Icon name="wallet" /> Collect payment</button>}
@@ -214,12 +217,12 @@ export function OrderForm({ id }: { id: string }) {
                 <div className="oline-ctrl">
                   <div className="stepper">
                     <button disabled={!editable} aria-label="Less" onClick={() => setLine(i, { qty: Math.max(0, l.qty - 1) })}>−</button>
-                    <input inputMode="decimal" disabled={!editable} value={l.qty || ''} onChange={e => setLine(i, { qty: numIn(e.target.value) })} aria-label="Quantity" />
+                    <NumInput disabled={!editable} value={l.qty} onChange={n => setLine(i, { qty: n ?? 0 })} aria-label="Quantity" />
                     <button disabled={!editable} aria-label="More" onClick={() => setLine(i, { qty: l.qty + 1 })}>+</button>
                   </div>
-                  {biz.features.freeQty && <label className="mini">Free<input inputMode="decimal" disabled={!editable} value={l.free || ''} onChange={e => setLine(i, { free: numIn(e.target.value) })} /></label>}
-                  {canRate && <label className="mini">Rate<input inputMode="decimal" disabled={!editable} value={l.rate || ''} onChange={e => setLine(i, { rate: numIn(e.target.value) })} /></label>}
-                  {me.maxDiscPct > 0 && <label className="mini">Disc %<input inputMode="decimal" disabled={!editable} value={l.discPct || ''} onChange={e => setLine(i, { discPct: numIn(e.target.value) })} /></label>}
+                  {biz.features.freeQty && <label className="mini">Free<NumInput disabled={!editable} value={l.free} onChange={n => setLine(i, { free: n ?? 0 })} /></label>}
+                  {canRate && <label className="mini">Rate<NumInput disabled={!editable} value={l.rate} onChange={n => setLine(i, { rate: n ?? 0 })} /></label>}
+                  {me.maxDiscPct > 0 && <label className="mini">Disc %<NumInput disabled={!editable} value={l.discPct} onChange={n => setLine(i, { discPct: n ?? 0 })} /></label>}
                   <b className="num">{money(l.qty * l.rate * (1 - (l.discPct || 0) / 100) * (1 + l.gstRate / 100))}</b>
                 </div>
               </div>
@@ -229,7 +232,7 @@ export function OrderForm({ id }: { id: string }) {
       )}
       <Field label="Note for the office"><input disabled={!editable} value={o.notes} placeholder="Delivery time, scheme asked for…" onChange={e => setO(x => x && { ...x, notes: e.target.value })} /></Field>
       <div className="order-foot">
-        <span>Estimate <b>{money(est)}</b> <small className="muted">incl. {region().taxName} · {o.lines.length} {o.lines.length === 1 ? 'item' : 'items'}</small></span>
+        <span>Estimate <b>{money(est)}</b> <small className="muted">{region().freeRate && o.lines.every(l => !l.gstRate) ? 'no ' : 'incl. '}{region().taxName} · {o.lines.length} {o.lines.length === 1 ? 'item' : 'items'}</small></span>
         {editable && <button className="btn primary" disabled={busy || !o.lines.length} onClick={save}>{o.no ? 'Save changes' : 'Save order'}</button>}
         {open && o.no && (o.salesmanId === me.id || can('routes')) && <button className="btn ghost" onClick={async () => { try { await cancelOrder(o); toast('Order cancelled'); go('orders') } catch (e) { toast((e as Error).message, 'bad') } }}>Cancel order</button>}
       </div>
@@ -244,8 +247,11 @@ export function OrdersPage() {
   const tabs: [Tab, string][] = [['open', 'Open orders'], ['done', 'Billed & cancelled'], ...(can('routes') ? [['routes', 'Routes'], ['visits', 'Visits']] as [Tab, string][] : [])]
   return (
     <div>
-      <PageHead title="Orders" sub="Orders from the field, routes and visits"
-        actions={can('orders') && <button className="btn" onClick={() => go('beat')}>My route</button>} />
+      <PageHead title="Orders" sub="Orders from customers' messages and from the field, waiting to be invoiced"
+        actions={<>
+          {(can('orders') || can('sell')) && <button className="btn primary" onClick={() => go('intake')}><Icon name="clip" /> Read a text order</button>}
+          {can('orders') && <button className="btn" onClick={() => go('beat')}>My route</button>}
+        </>} />
       <div className="toolbar"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>
       {tab === 'open' && <OrderList status="open" />}
       {tab === 'done' && <OrderList status="done" />}
@@ -287,7 +293,7 @@ function OrderList({ status }: { status: 'open' | 'done' }) {
             <tr key={o.id}>
               {status === 'open' && <td><input type="checkbox" aria-label={'Select ' + o.no} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></td>}
               <td className="l mono click" onClick={() => go('order/' + o.id)}>{o.no}</td><td className="l">{fmtDate(o.date)}</td>
-              <td className="l click" onClick={() => go('order/' + o.id)}><b>{o.partyName}</b>{o.notes && <div className="muted small">{o.notes}</div>}</td>
+              <td className="l click" onClick={() => go('order/' + o.id)}><b>{o.partyName}</b>{o.source === 'text' && <span className="tag info">From a message</span>}{o.source === 'usual' && <span className="tag info">Usual order</span>}{o.notes && <div className="muted small">{o.notes}</div>}</td>
               <td className="l hide-sm">{o.salesmanName || 'Owner'}</td><td className="r num">{o.lines.length}</td><td className="r num">{money(o.estTotal)}</td>
               <td className="l">{status === 'open'
                 ? can('sell') && <button className="btn sm primary" onClick={() => go(`new/sale?order=${o.id}`)}>Make invoice</button>

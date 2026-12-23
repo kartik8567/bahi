@@ -2,7 +2,12 @@
 // Net 30 invoices, lots with best-by dates, and a small team with two weeks of time clock punches and a schedule.
 // Everything here is invented. The tax rates and which items are taxable are EXAMPLES, not advice.
 import { db, saveRecord, setMeta, uid } from './db'
-import { addDays, today } from './format'
+import { addDays, daysBetween, fmtDate, today } from './format'
+import { postCount, shelfOrder, startCount } from './counts'
+import { completeDelivery, linesFor, stops } from './delivery'
+import { aliasKey, parseOrder } from './intake'
+import { newOrder, orderTaxRate, quoteRate, saveOrder } from './orders'
+import { addClaim, markPoSent, newPo, receivePo, savePo, settleClaim } from './purchasing'
 import { calcLine, calcTotals } from './gst'
 import { INDUSTRIES, defaultBusiness } from './industry'
 import { batchIdFor, newVoucher, postPartyOpening, saveVoucher } from './post'
@@ -11,11 +16,15 @@ import { hashSecret } from './auth'
 import { weekStartOf } from './time'
 import { gtinCheckDigit } from './us'
 import { baseRate, exemptSnapshot } from './ustax'
-import type { Business, Employee, Item, Line, Party, PayMode, Punch, Shift, TimeOff, VoucherType } from './types'
+import type { Business, Employee, FollowKind, FollowUp, Item, Line, OrderLine, Party, PayMode, PoLine, Punch, Shift, TimeOff, Voucher, VoucherType } from './types'
 
 /** The clock-in PIN every demo employee has. */
 export const DEMO_CLOCK_PIN = '1234'
 const TAX = 8.25 // example combined sales-tax rate for the demo shop
+/** A drawn squiggle standing in for a customer's signature on the sample deliveries. */
+const SIGN = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 110"><path d="M18 78c22-40 38-58 46-44 6 12-18 44-8 46 14 2 30-52 44-44 10 6-12 38 2 38 12 0 22-30 34-28 10 2 0 26 12 26 16 0 26-36 44-34 12 2 4 30 22 28 18-2 30-18 62-22" fill="none" stroke="#111" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+/** The message a customer might text in; the sample order on the orders page was read from it. */
+export const DEMO_TEXT_ORDER = 'Hi, the usual please plus 2 cases chickpeas and 6 paneer. No ghee this week.\nDeliver before 10am Friday. Thanks!'
 
 /** A made-up UPC-A with a correct check digit. */
 const upc = (n: number) => { const body = '0' + String(60000 + n).padStart(5, '0') + String(10000 + n * 7).slice(0, 5); return body + gtinCheckDigit(body) }
@@ -68,15 +77,16 @@ export async function loadUsDemo() {
   })
   const resale = (cert: string, expires = ''): Partial<Party> => ({ taxExempt: true, taxKind: 'resale', taxCert: cert, taxCertState: 'TX', taxCertExpires: expires })
   const parties: Party[] = [
-    mk('Spice Route Market', 'customer', 'Irving', '75038', '(214) 555-0111', 30, 25000, { ...resale('RC-DEMO-1001'), earlyPct: 2, earlyDays: 10, shipTo: '455 Belt Line Rd, Irving, TX 75038' }),
+    mk('Spice Route Market', 'customer', 'Irving', '75038', '(214) 555-0111', 30, 25000, { ...resale('RC-DEMO-1001'), earlyPct: 2, earlyDays: 10, shipTo: '455 Belt Line Rd, Irving, TX 75038',
+      aliases: { [aliasKey('the big rice')]: rice20.id, [aliasKey('rotis')]: paratha.id }, prices: { [rice20.id]: 23.75, [ghee.id]: 11.1 } }),
     mk('Taj Mahal Restaurant', 'customer', 'Plano', '75074', '(972) 555-0122', 15, 8000, { ...resale('RC-DEMO-1002', addDays(t, 20)) }),
     mk('Plano Fresh Mart', 'customer', 'Plano', '75023', '(972) 555-0133', 30, 15000, { ...resale('RC-DEMO-1003', addDays(t, -40)) }, 1840),
     mk('Frisco Community Church', 'customer', 'Frisco', '75034', '(469) 555-0144', 0, 2000, { taxExempt: true, taxKind: 'nonprofit', taxCert: 'EX-DEMO-1004', taxCertState: 'TX', taxCertExpires: '' }),
-    mk('Sunrise Catering', 'customer', 'Dallas', '75201', '(214) 555-0155', 15, 6000, {}),
-    mk('Abilene Family Grocers', 'customer', 'Abilene', '79601', '(325) 555-0166', 30, 10000, { taxRate: 7.25 }),
-    mk('Golden Harvest Imports', 'supplier', 'Houston', '77002', '(713) 555-0177', 30, 0, {}, -6200),
-    mk('Prairie Dairy Supply', 'supplier', 'Fort Worth', '76102', '(817) 555-0188', 15, 0),
-    mk('Metro Beverage Distributing', 'supplier', 'Dallas', '75207', '(214) 555-0199', 30, 0),
+    mk('Sunrise Catering', 'customer', 'Dallas', '75201', '(214) 555-0155', 15, 6000, { hold: 'on' }),
+    mk('Abilene Family Grocers', 'customer', 'Abilene', '79601', '(325) 555-0166', 30, 10000, { taxRate: 7.25, prices: { [rice10.id]: 14.2 } }),
+    mk('Golden Harvest Imports', 'supplier', 'Houston', '77002', '(713) 555-0177', 30, 0, { leadDays: 5, minOrder: 1500 }, -6200),
+    mk('Prairie Dairy Supply', 'supplier', 'Fort Worth', '76102', '(817) 555-0188', 15, 0, { leadDays: 2 }),
+    mk('Metro Beverage Distributing', 'supplier', 'Dallas', '75207', '(214) 555-0199', 30, 0, { leadDays: 3, minOrder: 500 }),
   ]
   for (const p of parties) { const s = await saveRecord('parties', p); await postPartyOpening(s) }
   const [spice, taj, plano, church, catering, abilene, harvest, prairie, metro] = parties
@@ -209,5 +219,72 @@ export async function loadUsDemo() {
     ({ id: uid('t'), updatedAt: 0, deviceId: '', employeeId: e.id, employeeName: e.name, from, to, kind, hours: 8, status, note })
   await saveRecord('timeoff', off(james, nextFri, nextFri, 'pto', 'approved', 'Family event'))
   await saveRecord('timeoff', off(aisha, addDays(wk, 7 + 2), addDays(wk, 7 + 3), 'pto', 'pending', 'Two days, waiting for approval'))
+
+  // ---- the day-to-day work, so every screen has something real on it ----
+  const byId = new Map(items.map(i => [i.id, i]))
+  // a festival order that runs the oil and flour low, so the reorder list has something to say
+  await bill('sale', 6, church, [[oil, 12], [flour, 30]], { paid: -1, mode: 'cheque', po: 'FCC-9' })
+
+  // an order read from a customer's text message, waiting for someone to approve it
+  const past = (await db.vouchers.where('partyId').equals(spice.id).toArray()).filter(v => v.type === 'sale' && v.status === 'final')
+  const read = parseOrder(DEMO_TEXT_ORDER, items, past, spice.aliases)
+  const asked: OrderLine[] = []
+  for (const l of read.lines) {
+    const it = byId.get(l.itemId)
+    if (it && l.qty > 0) asked.push({ itemId: it.id, name: it.name, unit: it.unit, qty: l.qty, free: 0, rate: await quoteRate(it, spice), discPct: 0, gstRate: orderTaxRate(it, spice, biz) })
+  }
+  if (asked.length) await saveOrder({ ...newOrder(spice), lines: asked, notes: read.notes.join(' · '), source: 'text', rawText: DEMO_TEXT_ORDER })
+
+  // collections: a reminder being waited on, a promise that was broken, one still running, and a customer on hold
+  const fu = (p: Party, daysAgo: number, kind: FollowKind, note: string, promise?: { inDays: number; amount: number }) => saveRecord('followups', {
+    id: uid('f'), updatedAt: 0, deviceId: '', partyId: p.id, partyName: p.name, at: Date.now() - daysAgo * 86400000, date: addDays(t, -daysAgo), kind, note,
+    promiseDate: promise ? addDays(t, promise.inDays) : '', promiseAmount: promise?.amount ?? 0, by: 'Aisha Khan' } as FollowUp)
+  await fu(spice, 2, 'reminder', 'Reminder emailed')
+  await fu(taj, 9, 'reminder', 'Reminder emailed')
+  await fu(taj, 6, 'promise', 'Spoke to Ravi: a check will be ready Friday', { inDays: -2, amount: 1200 })
+  await fu(plano, 1, 'promise', 'Owner is back next week and will clear the old balance', { inDays: 5, amount: 1840 })
+  await fu(catering, 12, 'hold', 'Two checks came back. Cash or card only until the balance is cleared.')
+
+  // buying: an order that is late, one that came in part with damage and a price rise, and credits vendors owe back
+  const pl = (it: Item, qty: number): PoLine => ({ itemId: it.id, name: it.name, unit: it.unit, qty, rate: it.purchaseRate, received: 0 })
+  const sentOn = (d: number) => new Date(addDays(t, d) + 'T09:30:00').getTime()
+  await markPoSent(await savePo({ ...newPo(prairie, [pl(paneer, 240), pl(paratha, 200)], addDays(t, -4)), notes: 'Deliver before 9 am, dock 2' }), sentOn(-4))
+  const part = await markPoSent(await savePo(newPo(harvest, [pl(rice10, 200), pl(lentils, 160), pl(flour, 60)], addDays(t, -6))), sentOn(-6))
+  await receivePo(part, [
+    { itemId: rice10.id, good: 200, damaged: 0, rate: 13.3, batchNo: 'GH-R10-0226', expiry: exp(16) },
+    { itemId: lentils.id, good: 144, damaged: 16, rate: 5.2, batchNo: 'GH-RL-0326', expiry: exp(19) },
+    { itemId: flour.id, good: 40, damaged: 0, rate: 12.9, batchNo: 'GH-WF-0126', expiry: exp(9) },
+  ], { date: addDays(t, -1), billNo: 'GH-88214', billedFull: false, photo: '', note: 'Two cases of lentils crushed on the pallet. Driver: Luis.' })
+  const metroPo = await markPoSent(await savePo(newPo(metro, [pl(soda, 60), pl(candy, 96)], addDays(t, -12))), sentOn(-12))
+  await receivePo(metroPo, [
+    { itemId: soda.id, good: 48, damaged: 0, rate: 5.1, batchNo: 'MB-SO-0126', expiry: exp(6) },
+    { itemId: candy.id, good: 96, damaged: 0, rate: 1.9, batchNo: 'MB-MC-0126', expiry: exp(10) },
+  ], { date: addDays(t, -9), billNo: 'MB-40771', billedFull: true, photo: '', note: 'One layer of soda missing from the pallet' })
+  const firstMetro = (await db.vouchers.where('partyId').equals(metro.id).toArray()).find(v => v.type === 'purchase' && v.date === addDays(t, -33))
+  if (firstMetro) {
+    const c = await addClaim(firstMetro, 'dated', [{ itemId: candy.id, name: candy.name, unit: candy.unit, qty: 48, rate: 1.9 }], 'Two cases arrived with under 30 days of shelf life')
+    await settleClaim({ ...c, date: addDays(t, -31) }, 'credited', 'Credit memo MB-CM-1180')
+  }
+
+  // deliveries: last week's stops were delivered and signed for; yesterday's invoice went out today and came back short
+  const deliver = async (v: Voucher, daysAgo: number, receivedBy: string) => {
+    const r = await completeDelivery(v, { lines: linesFor(v), receivedBy, sign: SIGN, photo: '', note: '', collected: 0, mode: 'cash', ref: '' })
+    await saveRecord('deliveries', { ...r.d, driverName: 'James Carter', date: addDays(t, -daysAgo), at: at(addDays(t, -daysAgo), '10:40') })
+  }
+  const signers = ['Marcus', 'Grace', 'Dana', 'Mrs. Patel', 'Anil']
+  let n = 0
+  for (const s of await stops(7)) { const ago = daysBetween(s.v.date, t); if (ago >= 2) await deliver(s.v, ago - 1, signers[n++ % signers.length]) }
+  const tajBill = (await db.vouchers.where('partyId').equals(taj.id).toArray()).find(v => v.type === 'sale' && v.date === addDays(t, -1))
+  if (tajBill) {
+    const dl = linesFor(tajBill).map(l => l.itemId === paneer.id ? { ...l, delivered: l.qty - 12, reason: 'damaged' as const } : l.itemId === trays.id ? { ...l, delivered: l.qty - 20, reason: 'short' as const } : l)
+    const r = await completeDelivery(tajBill, { lines: dl, receivedBy: 'Ravi', sign: SIGN, photo: '', note: 'One case of paneer was warm and was refused. Trays were a case short on the truck.', collected: 300, mode: 'cheque', ref: 'Check 4502' })
+    await saveRecord('deliveries', { ...r.d, driverName: 'James Carter' })
+  }
+
+  // this morning's shelf count: three bins, one shortage
+  const onShelf = new Map<string, number>()
+  for (const s of await db.stock.toArray()) onShelf.set(s.itemId, (onShelf.get(s.itemId) ?? 0) + s.qty)
+  const count = await startCount(shelfOrder(items.filter(i => ['A1', 'A2', 'A3'].includes(i.rack)).map(item => ({ item, stock: onShelf.get(item.id) ?? 0 }))), `Bins A1 to A3 · ${fmtDate(t)}`, false)
+  await postCount({ ...count, by: 'Maria Gonzalez', lines: count.lines.map(l => (l.itemId === ghee.id ? { ...l, counted: l.expected - 2, reason: 'Damaged or spoiled' } : { ...l, counted: l.expected })) })
   await setMeta('onboarded', true)
 }

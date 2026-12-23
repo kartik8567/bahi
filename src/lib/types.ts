@@ -53,6 +53,8 @@ export type Business = Synced & {
   otRule?: OtRule
   /** US: take this many unpaid break minutes off a shift longer than 6 hours when no break was clocked (0 = off). */
   autoBreakMin?: number
+  /** Stop new invoices for a customer whose oldest invoice is this many days late (0 = never; missing = 60). */
+  holdDays?: number
 }
 
 /** Federal weekly overtime (over 40 h) plus, where it applies, a daily rule. Always check the state's labor department. */
@@ -78,6 +80,8 @@ export type Item = Synced & {
   packSize?: number // how many units in a case / carton / dozen (0 or 1 = sold only loose)
   packUnit?: string // what that pack is called: case, carton, dozen
   service?: boolean // a service or fee (delivery, labour, restocking): sold on bills, never counted as stock
+  countedAt?: string // YYYY-MM-DD this item was last counted on the shelf
+  priceSeenCost?: number // the purchase cost at which the selling prices were last reviewed
 }
 
 export type Batch = Synced & {
@@ -117,6 +121,16 @@ export type Party = Synced & {
   priceTier: PriceTier
   openingBalance: number // + they owe us, - we owe them
   notes: string
+  /** Customer: words they use in text orders, learned when you correct a match ("the lavender" -> item id). */
+  aliases?: Record<string, string>
+  /** Customer: agreed prices per item id; they win over the price list and the last price paid. */
+  prices?: Record<string, number>
+  /** Credit hold: 'on' = always held, 'off' = never held automatically, missing = follows the overdue rule. */
+  hold?: 'on' | 'off'
+  /** Supplier: days from order to delivery. */
+  leadDays?: number
+  /** Supplier: smallest order value they accept (0 = none). */
+  minOrder?: number
 }
 
 export type VoucherType =
@@ -223,6 +237,8 @@ export type Order = Synced & {
   lines: OrderLine[]
   notes: string
   estTotal: number // estimate incl. GST; the invoice is the real figure
+  source?: 'rep' | 'text' | 'usual' // how it arrived: taken by a salesman, read from a customer's message, or a repeat of their usual order
+  rawText?: string // the customer's message, kept so the order can be checked against it
   status: 'open' | 'billed' | 'cancelled'
   invoiceId: string
   invoiceNo: string
@@ -330,6 +346,7 @@ export type BalRow = { partyId: string; balance: number }
 
 export type OutboxRow = { key: string; table: SyncTable; id: string; at: number }
 export type SyncTable = 'business' | 'items' | 'batches' | 'parties' | 'vouchers' | 'users' | 'audit' | 'routes' | 'orders' | 'visits' | 'employees' | 'shifts' | 'punches' | 'timeoff'
+  | 'pos' | 'claims' | 'followups' | 'deliveries' | 'counts'
 export type Meta = { key: string; value: unknown }
 
 // ---- team: people, time clock, schedule (United States and anywhere hourly staff are paid by the hour) ----
@@ -380,4 +397,100 @@ export type TimeOff = Synced & {
   hours: number // paid hours per day for pto/sick
   status: 'pending' | 'approved' | 'declined'
   note: string
+}
+
+// ---- buying: purchase orders and money suppliers owe back ----
+/** received = accepted into stock; damaged = arrived but refused (claimed from the supplier, so not still to come). */
+export type PoLine = { itemId: string; name: string; unit: string; qty: number; rate: number; received: number; damaged?: number }
+
+/** A purchase order: nothing moves until goods are received against it. */
+export type PurchaseOrder = Synced & {
+  no: string // PO-A/2627/0001
+  date: string
+  partyId: string
+  partyName: string
+  expected: string // the day the goods should arrive
+  lines: PoLine[]
+  notes: string
+  estTotal: number
+  status: 'open' | 'part' | 'received' | 'cancelled'
+  sentAt: number // 0 = not sent to the supplier yet
+  billIds: string[] // purchase entries made when goods were received
+  createdBy: string
+}
+
+export type ClaimReason = 'short' | 'damaged' | 'wrong' | 'dated' | 'other'
+/** Money a supplier owes back for goods that were billed but came short, damaged, wrong or short-dated. Tracked until the credit arrives. */
+export type Claim = Synced & {
+  date: string
+  partyId: string
+  partyName: string
+  billId: string // the purchase entry it belongs to ('' if none)
+  billNo: string
+  poId: string
+  reason: ClaimReason
+  lines: { itemId: string; name: string; unit: string; qty: number; rate: number }[]
+  amount: number
+  note: string
+  photo: string // small JPEG data URL taken at the door, '' if none
+  status: 'open' | 'credited' | 'dropped'
+  closedAt: number
+  closeNote: string // the supplier's credit note number, or why it was dropped
+  by: string
+}
+
+// ---- collections ----
+export type FollowKind = 'reminder' | 'statement' | 'call' | 'promise' | 'note' | 'dispute' | 'hold' | 'release'
+/** One contact with a customer about money. Append-only in practice: a new row is written each time. */
+export type FollowUp = Synced & {
+  partyId: string
+  partyName: string
+  at: number
+  date: string
+  kind: FollowKind
+  note: string
+  promiseDate: string // for a promise: the day they said they would pay
+  promiseAmount: number
+  by: string
+}
+
+// ---- deliveries ----
+export type DeliveryReason = '' | 'short' | 'damaged' | 'refused' | 'wrong'
+export type DeliveryLine = { itemId: string; name: string; unit: string; qty: number; delivered: number; reason: DeliveryReason }
+/** What happened at the customer's door for one invoice: what was handed over, who signed, what came back. */
+export type Delivery = Synced & {
+  voucherId: string
+  voucherNo: string
+  date: string
+  partyId: string
+  partyName: string
+  driverId: string
+  driverName: string
+  status: 'delivered' | 'partial' | 'failed' | 'pickup'
+  lines: DeliveryLine[]
+  receivedBy: string
+  sign: string // signature as a PNG data URL, '' if none
+  photo: string
+  at: number
+  geo?: { lat: number; lng: number; acc: number }
+  note: string
+  creditId: string // the credit memo made for what was not delivered
+  creditNo: string
+  collected: number // payment taken at the door
+  writeOff?: 'pending' | 'done' // damaged goods came back: 'pending' until they are taken out of stock
+}
+
+// ---- stock counts ----
+export type CountLine = { itemId: string; name: string; unit: string; rack: string; expected: number; counted: number | null; reason: string }
+/** A count of some shelves: what the books said, what was found, and the adjustment that fixed the difference. */
+export type Count = Synced & {
+  date: string
+  name: string
+  blind: boolean // the counter does not see the expected quantity
+  lines: CountLine[]
+  status: 'open' | 'posted' | 'cancelled'
+  adjustId: string
+  adjustNo: string
+  by: string
+  postedAt: number
 }

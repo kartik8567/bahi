@@ -9,7 +9,10 @@ import { actor, audit, requirePerm } from './auth'
 import { fyCode, money0, monthsToExpiry, r2, today } from './format'
 import { calcLine } from './gst'
 import { batchesFor, deviceCode, lastRate } from './post'
-import type { Item, Line, Order, OrderLine, Party, Route, Visit, VisitOutcome, Voucher } from './types'
+import { region } from './region'
+import { baseRate } from './ustax'
+import { aliasKey } from './intake'
+import type { Business, Item, Line, Order, OrderLine, Party, Route, Visit, VisitOutcome, Voucher } from './types'
 
 export const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const NO_ORDER_REASONS = ['Shop closed', 'Stock is enough', 'Owner not in', 'Payment pending first', 'Buys elsewhere', 'Other']
@@ -73,9 +76,32 @@ export function newOrder(party: Party, routeId = ''): Order {
 export const orderEstimate = (lines: OrderLine[]) =>
   r2(lines.reduce((a, l) => a + l.qty * l.rate * (1 - (l.discPct || 0) / 100) * (1 + l.gstRate / 100), 0))
 
-/** The rate a salesman quotes: what this party paid last time, else their price list. */
+/** The rate quoted to a customer: their agreed price, else what they paid last time, else their price list. */
 export async function quoteRate(item: Item, party: Party) {
+  const agreed = party.prices?.[item.id]
+  if (agreed !== undefined && agreed > 0) return agreed
   return (await lastRate(item.id, party.id, 'sale')) ?? (party.priceTier === 'retail' ? item.saleRate : item.wholesaleRate)
+}
+
+/** The tax rate an order line carries for this customer (0 when they buy tax-free). */
+export function orderTaxRate(item: Item, party: Party, biz: Business | undefined) {
+  if (party.taxExempt) return 0
+  return region().freeRate ? baseRate(item, party, biz) : item.gstRate
+}
+
+/** Remember the words a customer used for an item, so the next message with those words is matched straight away. */
+export async function learnAliases(partyId: string, pairs: { phrase: string; itemId: string }[]) {
+  const p = await db.parties.get(partyId)
+  if (!p) return 0
+  const aliases = { ...(p.aliases ?? {}) }
+  let n = 0
+  for (const { phrase, itemId } of pairs) {
+    const k = aliasKey(phrase)
+    if (!k || !itemId || aliases[k] === itemId) continue
+    aliases[k] = itemId; n++
+  }
+  if (n) await saveRecord('parties', { ...p, aliases })
+  return n
 }
 
 export async function saveOrder(o: Order) {
@@ -96,7 +122,8 @@ export async function saveOrder(o: Order) {
   if (isNew) rec.no = await takeOrderNo(rec.date)
   const saved = await saveRecord('orders', rec)
   await audit(isNew ? 'order.create' : 'order.edit', saved.no, `${saved.partyName} · ${money0(saved.estTotal)}`)
-  await logVisit({ routeId: saved.routeId, partyId: saved.partyId, partyName: saved.partyName, outcome: 'order', orderId: saved.id, amount: saved.estTotal })
+  // an order read from a message in the office is not a visit to the customer
+  if (!saved.source || saved.source === 'rep') await logVisit({ routeId: saved.routeId, partyId: saved.partyId, partyName: saved.partyName, outcome: 'order', orderId: saved.id, amount: saved.estTotal })
   return saved
 }
 
@@ -111,10 +138,15 @@ export async function cancelOrder(o: Order, why = '') {
 /** Turn an order into invoice lines: earliest-expiring batches first, split across batches, capped at stock. */
 export async function linesFromOrder(o: Order): Promise<{ lines: Line[]; short: string[] }> {
   const lines: Line[] = [], short: string[] = []
+  const party = await db.parties.get(o.partyId)
+  const biz = await db.business.get('biz')
+  const us = region().freeRate
   for (const ol of o.lines) {
     const it = await db.items.get(ol.itemId)
     if (!it) { short.push(`${ol.name}: item no longer exists`); continue }
-    const base = { itemId: it.id, name: it.name, hsn: it.hsn, unit: it.unit, rate: ol.rate, discPct: ol.discPct, gstRate: it.gstRate, taxable: 0, tax: 0, amount: 0 }
+    const list = us ? baseRate(it, party, biz) : it.gstRate
+    const base = { itemId: it.id, name: it.name, hsn: it.hsn, unit: it.unit, rate: ol.rate, discPct: ol.discPct, gstRate: party?.taxExempt ? 0 : list, taxable: 0, tax: 0, amount: 0, ...(us ? { listRate: list } : {}) }
+    if (it.service) { lines.push(calcLine({ ...base, batchId: '', batchNo: '', expiry: '', mrp: 0, qty: ol.qty, free: 0, svc: true }, false)); continue }
     const batches = (await batchesFor(it)).filter(b => b.qty > 0 && (!b.expiry || monthsToExpiry(b.expiry) >= 0))
     let qty = ol.qty, free = ol.free
     for (const b of batches) {
@@ -154,7 +186,7 @@ export async function pickList(orders: Order[]) {
 }
 
 // ---------- visits ----------
-async function where(): Promise<Visit['geo']> {
+export async function where(): Promise<Visit['geo']> {
   const biz = await db.business.get('biz')
   if (!biz?.visitGps || !('geolocation' in navigator)) return undefined
   return new Promise(res => navigator.geolocation.getCurrentPosition(

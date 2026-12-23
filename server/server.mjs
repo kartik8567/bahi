@@ -85,7 +85,7 @@ const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || ''
 const STRIPE_SECRET = process.env.STRIPE_WEBHOOK_SECRET || ''   // Stripe webhook signing secret (whsec_…), for US customers
 const WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || ''
 
-const TABLES = new Set(['business', 'items', 'batches', 'parties', 'vouchers', 'users', 'audit', 'routes', 'orders', 'visits', 'employees', 'shifts', 'punches', 'timeoff'])
+const TABLES = new Set(['business', 'items', 'batches', 'parties', 'vouchers', 'users', 'audit', 'routes', 'orders', 'visits', 'employees', 'shifts', 'punches', 'timeoff', 'pos', 'claims', 'followups', 'deliveries', 'counts'])
 // the activity log is append-only: once a row is stored, no device can change or hide it
 const APPEND_ONLY = new Set(['audit'])
 const PAGE = 1000

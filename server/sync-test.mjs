@@ -17,12 +17,12 @@ ok('wrong key -> 401', (await post({ changes: [] }, { ...H, 'x-key': 'nope' })).
 ok('wrong shop -> 401', (await post({ changes: [] }, { ...H, 'x-shop': 'shop_000' })).status === 401)
 
 // 2. every table syncs between devices
-const TABLES = ['business', 'items', 'batches', 'parties', 'vouchers', 'users', 'audit', 'routes', 'orders', 'visits', 'employees', 'shifts', 'punches', 'timeoff']
+const TABLES = ['business', 'items', 'batches', 'parties', 'vouchers', 'users', 'audit', 'routes', 'orders', 'visits', 'employees', 'shifts', 'punches', 'timeoff', 'pos', 'claims', 'followups', 'deliveries', 'counts']
 const seed = TABLES.map((t, i) => ch(t, t + '1', 1000 + i, 'dA', { name: t }))
 const a = await sync('dA', seed)
-ok('all 14 tables applied', a.applied === 14, a.applied)
+ok('all 19 tables applied', a.applied === TABLES.length, a.applied)
 const b = await pullAll()
-ok('device B sees all 14 tables', TABLES.every(t => b.some(c => c.table === t && c.data.name === t)), b.map(c => c.table))
+ok('device B sees all 19 tables', TABLES.every(t => b.some(c => c.table === t && c.data.name === t)), b.map(c => c.table))
 
 // 3. unknown tables are ignored, not stored
 const u = await sync('dA', [ch('secrets', 's1', 5000, 'dA')])

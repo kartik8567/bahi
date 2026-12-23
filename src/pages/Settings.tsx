@@ -158,7 +158,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         {mode === 'choose' && (
           <div className="choices">
             <button className="choice" onClick={() => setMode('fresh')}><b>Set up my business</b><span>Two minutes. Import your Excel sheets after.</span></button>
-            {usFirst ? <><button className="choice" disabled={busy} onClick={() => demo(true)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (United States)'}</b><span>A grocery wholesaler in Texas: resale customers, Net 30 invoices, lots, plus a team with timesheets and a schedule.</span></button><button className="choice" disabled={busy} onClick={() => demo(false)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (India)'}</b><span>A pharma wholesaler with stock, GST bills, dues and expiring batches.</span></button></> : <><button className="choice" disabled={busy} onClick={() => demo(false)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (India)'}</b><span>A pharma wholesaler with stock, GST bills, dues and expiring batches.</span></button><button className="choice" disabled={busy} onClick={() => demo(true)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (United States)'}</b><span>A grocery wholesaler in Texas: resale customers, Net 30 invoices, lots, plus a team with timesheets and a schedule.</span></button></>}
+            {usFirst ? <><button className="choice" disabled={busy} onClick={() => demo(true)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (United States)'}</b><span>A grocery wholesaler in Texas with a day's work waiting: a text order to read, late payers to chase, a delivery that came up short, credits vendors owe, and a team on the clock.</span></button><button className="choice" disabled={busy} onClick={() => demo(false)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (India)'}</b><span>A pharma wholesaler with stock, GST bills, dues and expiring batches.</span></button></> : <><button className="choice" disabled={busy} onClick={() => demo(false)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (India)'}</b><span>A pharma wholesaler with stock, GST bills, dues and expiring batches.</span></button><button className="choice" disabled={busy} onClick={() => demo(true)}><b>{busy ? 'Loading sample…' : 'Explore with sample data (United States)'}</b><span>A grocery wholesaler in Texas with a day's work waiting: a text order to read, late payers to chase, a delivery that came up short, credits vendors owe, and a team on the clock.</span></button></>}
             <button className="choice" onClick={() => setMode('join')}><b>Join my shop from another device</b><span>Use the shop ID and key from Settings → Sync on the first device.</span></button>
           </div>
         )}
@@ -252,7 +252,7 @@ export default function Settings() {
 
       {can('settings') && <section className="card pad-lg">
         <h3 className="sec tight"><Icon name="cloud" /> Sync &amp; multi-device</h3>
-        <p className="muted">Bahi saves every bill on this device first, so it works with no internet. Turn on sync to back up to your own server and use the same shop on more counters, a laptop and a phone.</p>
+        <p className="muted ux">Bahi saves every bill on this device first, so it works with no internet. Turn on sync to back up to your own server and use the same shop on more counters, a laptop and a phone.</p>
         {cfg ? (
           <div className="sync-box">
             <div className="kv"><span>Status</span><b className={sync?.status === 'error' ? 'bad-t' : sync?.status === 'idle' ? 'good-t' : ''}>{({ idle: 'Up to date', syncing: 'Syncing…', offline: 'Offline, will sync when back', error: 'Problem', off: 'Off' } as Record<string, string>)[sync?.status ?? 'off']}{sync?.lastAt ? ` · last synced ${new Date(sync.lastAt).toLocaleTimeString()}` : ''}</b></div>
@@ -283,7 +283,7 @@ export default function Settings() {
 
       {can('data') && <section className="card pad-lg">
         <h3 className="sec tight"><Icon name="upload" /> Move from Excel</h3>
-        <p className="muted">Bring your existing item list (with opening stock, batch and expiry) and party list (with opening balances). Column names are matched loosely, so most sheets work as they are.</p>
+        <p className="muted ux">Bring your existing item list (with opening stock, batch and expiry) and party list (with opening balances). Column names are matched loosely, so most sheets work as they are.</p>
         <div className="row gap wrap">
           <button className="btn" onClick={downloadTemplate}><Icon name="download" /> Download template</button>
           <button className="btn primary" onClick={() => fileRef.current?.click()}><Icon name="upload" /> Import Excel / CSV</button>

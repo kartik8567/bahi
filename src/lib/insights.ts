@@ -3,7 +3,7 @@
 import { db } from './db'
 import { addDays, daysBetween, today } from './format'
 import { openBills } from './post'
-import type { Item, Party, Voucher } from './types'
+import type { Item, Party, PurchaseOrder, Voucher } from './types'
 
 // ---------- restock planner ----------
 export type RestockRow = {
@@ -17,13 +17,23 @@ export type RestockRow = {
   supplierName: string
   lastCost: number // last purchase rate (₹/unit, before GST); 0 if never bought
   why: 'out' | 'low' | 'soon'
+  onOrder: number // already on open purchase orders, not yet received
+  lead: number // days the usual supplier takes to deliver
+  late: boolean // stock runs out before a new order could arrive
 }
 
 export const RESTOCK_WINDOW = 45 // days of sales history used to judge speed
 export const RESTOCK_COVER = 20 // order enough to last this many days
+const LEAD = 3 // days a supplier takes when none is set on them
 
-/** Items that need ordering, with a suggested quantity and who you usually buy them from. */
-export async function restockPlan(items: Item[], stock: Map<string, number>, parties: Party[]): Promise<RestockRow[]> {
+/**
+ * Items that need ordering, with a suggested quantity and who you usually buy them from.
+ * Counts what is already on open purchase orders, allows for the supplier's delivery time, and rounds up to whole cases.
+ */
+export async function restockPlan(items: Item[], stock: Map<string, number>, parties: Party[], openPos: PurchaseOrder[] = []): Promise<RestockRow[]> {
+  const coming = new Map<string, number>()
+  for (const po of openPos) if (!po.deleted && (po.status === 'open' || po.status === 'part')) for (const l of po.lines) coming.set(l.itemId, (coming.get(l.itemId) ?? 0) + Math.max(0, l.qty - l.received - (l.damaged ?? 0)))
+  const leadOf = new Map(parties.map(p => [p.id, p.leadDays || LEAD]))
   const from = addDays(today(), -RESTOCK_WINDOW)
   const soldBy = new Map<string, number>()
   for (const m of await db.moves.where('date').aboveOrEqual(from).toArray()) {
@@ -41,18 +51,24 @@ export async function restockPlan(items: Item[], stock: Map<string, number>, par
     const have = stock.get(item.id) ?? 0
     const sold = Math.max(0, soldBy.get(item.id) ?? 0)
     const perDay = sold / RESTOCK_WINDOW
-    const daysLeft = perDay > 0 ? Math.max(0, have) / perDay : null
-    const belowLevel = item.reorderLevel > 0 && have <= item.reorderLevel
-    const runningOut = daysLeft !== null && daysLeft < 10 && sold >= 3
-    if (!belowLevel && !runningOut) continue
-    const target = Math.max(perDay * RESTOCK_COVER, item.reorderLevel * 2)
-    const suggest = Math.ceil(target - Math.max(0, have))
-    if (suggest <= 0) continue
     const lb = lastBuy.get(item.id)
+    const lead = (lb?.partyId && leadOf.get(lb.partyId)) || LEAD
+    const onOrder = coming.get(item.id) ?? 0
+    const avail = Math.max(0, have) + onOrder
+    const daysLeft = perDay > 0 ? Math.max(0, have) / perDay : null
+    const belowLevel = item.reorderLevel > 0 && avail <= item.reorderLevel
+    // order when what is here and on its way will not last a week beyond the delivery time
+    const runningOut = perDay > 0 && avail / perDay < 7 + lead && sold >= 3
+    if (!belowLevel && !runningOut) continue
+    const target = Math.max(perDay * (RESTOCK_COVER + lead - LEAD), item.reorderLevel * 2)
+    const pack = item.packSize && item.packSize > 1 ? item.packSize : 1
+    const suggest = Math.ceil(Math.ceil(target - avail) / pack) * pack
+    if (suggest <= 0) continue
     rows.push({
       item, stock: have, sold, perDay, daysLeft, suggest,
       supplierId: lb?.partyId ?? '', supplierName: (lb?.partyId && names.get(lb.partyId)) || '', lastCost: lb?.rate ?? 0,
       why: have <= 0 ? 'out' : belowLevel ? 'low' : 'soon',
+      onOrder, lead, late: daysLeft !== null && onOrder <= 0 && daysLeft < lead,
     })
   }
   return rows.sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999) || a.item.name.localeCompare(b.item.name))

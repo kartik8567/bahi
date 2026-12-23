@@ -106,6 +106,17 @@ export function startSyncLoop() {
   db.outbox.hook('updating', () => { scheduleSync() })
 }
 
+/** Android "Share" from a message app opens the installed app at /?text=…: keep the text and go to the order reader. */
+export function captureShare() {
+  try {
+    const q = new URLSearchParams(location.search)
+    const text = [q.get('title'), q.get('text'), q.get('url')].filter(Boolean).join('\n').trim()
+    if (!text) return
+    sessionStorage.setItem('bahi.shared-text', text.slice(0, 8000))
+    history.replaceState(null, '', location.pathname + '#/intake')
+  } catch { /* storage blocked: the app just opens as usual */ }
+}
+
 /** A partner link looks like https://app/?ref=CA-NEHA. Remember the code so it is sent when the shop signs up. */
 export function captureRef() {
   try {

@@ -296,4 +296,7 @@ export const ACTIONS: Record<string, string> = {
   'bill.create': 'Made', 'bill.edit': 'Edited', 'bill.cancel': 'Cancelled', 'user.change': 'Staff', staff_off: 'Staff logins off', staff_on: 'Staff logins on',
   'party.terms': 'Credit terms', 'data.export': 'Exported', 'data.backup': 'Backup', 'data.restore': 'Restored backup',
   'data.import': 'Imported', 'settings.change': 'Settings', 'credit.override': 'Over credit limit', 'irn.cancel': 'IRN cancelled', 'item.rates': 'Rates changed', 'cheque.clear': 'Cheque cleared', 'order.create': 'Order', 'order.edit': 'Order edited', 'order.cancel': 'Order cancelled', 'order.billed': 'Order billed', 'route.change': 'Route',
+  'po.create': 'Purchase order', 'po.edit': 'Purchase order edited', 'po.cancel': 'Purchase order cancelled', 'po.close': 'Purchase order closed', 'po.receive': 'Goods received',
+  'claim.open': 'Supplier claim', 'claim.credited': 'Supplier credit received', 'claim.dropped': 'Supplier claim dropped', 'credit.hold': 'Credit hold',
+  'delivery.done': 'Delivery', 'count.post': 'Stock count',
 }

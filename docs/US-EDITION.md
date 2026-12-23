@@ -8,7 +8,22 @@ Who it is built for:
 2. **Small wholesalers** with one location and a handful of people, who today run on Excel, paper or QuickBooks plus a spreadsheet.
 3. **Small businesses that need stock and staff in one place**: restaurants and cafes, salons, repair shops, contractors, small retail.
 
-Try it without typing anything: on the first screen choose **Explore with sample data (United States)**. It loads a fictional Texas grocery wholesaler ("Demo Wholesale Foods LLC (sample data)") with resale customers, lots and best-by dates, Net 30 invoices, a team with two weeks of timesheets and a schedule. The sample clock-in PIN for every employee is `1234`. It is sample data, not a secret.
+Try it without typing anything: on the first screen choose **Explore with sample data (United States)**. It loads a fictional Texas grocery wholesaler ("Demo Wholesale Foods LLC (sample data)") in the middle of a working day: a customer's text order waiting to be read, two late payers to chase (one with a broken promise), a delivery that came up short, credits two vendors owe, a cost rise to price in, a shelf count due, plus resale customers, lots and best-by dates, Net 30 invoices and a team with two weeks of timesheets. The sample clock-in PIN for every employee is `1234`. It is sample data, not a secret.
+
+## The daily work it takes over
+
+A stock list and an invoice printer are not a reason to buy. These eight jobs are, because a small distributor does each of them by hand today, on paper, in a spreadsheet or from memory. The home screen is a work queue built from them: orders to invoice, stops to deliver, money to collect, customers on hold, checks to deposit, items to order, late vendor orders, credits vendors owe, costs that went up, counts that are due.
+
+| The job today | What Bahi does instead |
+|---|---|
+| **Orders arrive as texts, WhatsApp messages and emails**, and someone retypes each one. | **Read a customer's message.** Paste the message (or share it to Bahi from an Android phone) and pick the customer. Bahi builds a draft order: "the usual" starts from their last invoice, "plus 2 cases chickpeas" adds a line, "no ghee this week" removes one, cases are turned into units, the customer's agreed prices are used, and delivery notes are kept. Lines it is unsure of are flagged for a person to fix. It works offline and nothing leaves the device. |
+| **Chasing late payers** from an aging report, when someone remembers. | **Collections work list.** Each morning it says who to contact and how: a reminder from 1 day late, a phone call from 10, a firm statement from 30, a credit hold from 60, a final notice from 90. It records every contact and every promise to pay; a broken promise goes back to the top of the list. A customer on hold cannot be invoiced until they pay or the owner releases them. Checks in hand are listed until deposited. Reminders open the owner's own text or mail app. |
+| **Checking a delivery against the vendor's invoice** by eye, and forgetting the credit for what was short or damaged. | **Purchase orders and receiving.** Receive against the order line by line: good, damaged, not delivered, with the lot number, best-by date and a photo of the paperwork. Part deliveries stay open. Anything billed but short, damaged or wrong becomes a **credit the vendor owes**, listed with its dollar value until it is credited or dropped, with a message ready to send the vendor. Late orders are flagged. |
+| **Vendor costs creep up** and selling prices do not follow. | **Price check.** When the cost on a delivery differs from the last one, Bahi lists the item, what the old price now loses per month, and a new price that keeps the same margin, including customers with an agreed price. Apply it or keep the price, one item at a time. |
+| **Drivers come back with a paper slip**, and a short or refused case turns into an argument weeks later. | **Deliveries.** Each wholesale invoice is a stop with directions and a call button. At the door the driver records what was handed over, why anything was short, damaged or refused, the receiver's name and signature, and any payment taken. Bahi makes the credit memo at the invoiced price, writes off damaged goods, and keeps a printable proof of delivery. |
+| **Reordering by walking the shelves** or by gut feel. | **Reorder list.** Worked out from the last 45 days of sales, what is already on order and how long each vendor takes; quantities cover about 20 days and round up to whole cases. It is grouped by vendor, so one tap makes the purchase order, and it shows the vendor invoices coming due next to it. |
+| **A full stock-take once a year**, with the books wrong in between. | **Count a few items a day.** A short list in shelf order: fast sellers every 30 days, steady ones every 60, slow ones every 120. A blind-count option hides the book quantity. Each difference is saved with a reason and corrects the inventory; the screen shows inventory accuracy and the dollar value lost. |
+| **A recall means digging through invoices** to find who got the lot. | **Lot trace.** Type a lot number or an item: where it came from, every customer who received it with phone, email, invoices and quantities, and what is still on the shelf. Download the customer list, copy the email addresses, or open a recall notice per customer. |
 
 ## What it does
 
@@ -36,12 +51,23 @@ Be plain about these with customers.
 - **Not payroll.** It records hours and estimates overtime. It does not calculate pay, withhold tax or file anything. Overtime rules differ by state and employer (meal breaks, regular-rate calculations, union agreements, local rules); the estimate is a guide and your payroll provider has the last word.
 - **Not a sales-tax engine.** The rate is the default for your business plus an optional rate per customer. Bahi does not look up rates by address, split tax by city or county, track nexus thresholds, or file returns. The state average rates and the starter "taxable or not" flags are examples: which items are taxable differs by state, so check yours.
 - **No card or ACH processing.** Bahi records how a customer paid; it does not take the payment. It does not replace a POS.
-- **No EDI**, no multi-warehouse, no recipe costing, no purchase-order approval workflow, no lot-trace report. Lot and best-by tracking is a starting point for food-traceability work; it is **not** the same as meeting the FDA food traceability rule (FSMA 204), which has specific records and events and whose enforcement date the FDA has pushed to 20 July 2028.
+- **Order reading is for typed messages only.** It reads text that is pasted or shared into it. It does not listen to voicemail, read a photo of a handwritten list or open a PDF, and it does not connect to a phone number or inbox. It matches words to your item names with fixed rules, with no AI service behind it, so unusual wording is flagged for a person. Sharing from Android has not been tested on a real phone yet.
+- **Vendor credits are a list, not accounting.** Bahi tracks what each vendor owes you and for what. It does not post the credit to your books or the vendor's.
+- **Deliveries have no route planning.** Stops follow the order of your saved sales routes and each has a directions link; Bahi does not optimize the route or track the truck.
+- **No EDI**, no multi-warehouse, no recipe costing, no purchase-order approval workflow. The lot trace is a fast way to find who received a lot; it is **not** the same as meeting the FDA food traceability rule (FSMA 204), which has specific records and events and whose enforcement date the FDA has pushed to 20 July 2028.
+- **Not for pharmacies.** Prescription, insurance-claim, HIPAA and controlled-substance records are outside what Bahi does.
 - **Hosting.** The shop's data lives on its own devices and syncs to your server. Backups, the 1099 and sales-tax obligations of your own business, and data-protection duties are yours to check with a CPA or lawyer. This is not legal or tax advice.
 
 ## Research behind it (22 December 2026)
 
 Read as a starting point, not as verified market data. Many pricing pages are vendor-written, some disagree with each other, and several sites could not be fetched. Prices change: confirm any number on the vendor's own page before you quote it.
+
+**Why these eight jobs.** A second round of research looked at what small US wholesale distributors, independent pharmacies and small retailers do by hand each day. Its conclusions, and how far to trust them:
+
+- **Best first customer:** a small wholesale distributor (food, grocery, beverage, janitorial, convenience supply; roughly 2 to 50 people) whose customers order by text, phone and email. Small retailers come second. Independent pharmacies are a poor fit: their main problems are insurance reimbursement and regulated records, and they already run specialist pharmacy systems.
+- **The order of the eight jobs** (order entry, collections, receiving and vendor credits, cost changes, delivery records, reordering, counting, lot trace) is a ranking by how often the problem came up and how directly it costs money. It is a hypothesis.
+- **Weak evidence.** Most sources were software vendors describing the problem their product solves. Owner forums and review sites could not be read. No source measured hours or dollars lost. **Interview 10 to 15 owners before you rely on this ranking.**
+- **What the single-purpose tools cost**, from vendor pages: inventory tools from about $99 to several hundred dollars a month plus onboarding fees, collections tools around $250 a month, route tools around $45 a driver a month, invoice-and-cost tools for restaurants over $300 a location a month. A small business's whole software budget is often little more than $100 a month, which is the case for one tool that does all eight.
 
 - **QuickBooks Online** is what most small US businesses and their bookkeepers already use: roughly $38 / $85 / $140 / $340 a month across its four tiers (1 / 3 / 5 / 25 users). Its inventory handling for wholesalers is the commonly cited weak spot (lots, units of measure, barcodes); the sources saying so are mostly competitors, so treat that as a lead, not a fact.
 - **Zoho Inventory:** about $29 / $79 / $129 / $249 a month on annual billing, with a free plan (50 orders a month). **inFlow:** its own pages disagree on pricing (entry tiers around $99 a month, a 5-user tier around $299 to $379, and an onboarding fee). **Acctivate:** a one-time price near $8,000. All of these are stock-focused.
@@ -70,7 +96,10 @@ Rupee and dollar shops can live on one server. `PAY_URL` (Razorpay) is only give
 
 - Have a CPA check the sales-tax behavior for their state and product mix, and the overtime rules for theirs.
 - Do one test import of the QuickBooks or Xero CSV into the system their bookkeeper uses.
-- Print one invoice on paper and read it end to end: business details, terms, tax lines, exempt wording.
+- Print one invoice, one purchase order and one proof of delivery on paper and read each end to end: business details, terms, tax lines, exempt wording, signature.
+- Put 20 real customer messages through the order reader and note what it gets wrong. Share one from an Android phone.
+- Have a driver record one real delivery on a phone, with a signature, outdoors.
+- Sit with 10 to 15 owners and ask which of the eight jobs costs them the most. Reorder the pitch to match.
 - Replace the placeholder USD prices, and decide how you will back up the server.
 - "Bahi" is a common word and the name has not been trademark-searched for US software or billing.
 - Email and text reminders open the owner's own mail or phone app. If you do your own outreach, US rules apply (CAN-SPAM for email; no cold texts without consent under the TCPA). That is general information, not legal advice.

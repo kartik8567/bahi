@@ -28,6 +28,10 @@ export function addDays(date: string, days: number): string {
   d.setDate(d.getDate() + days)
   return iso(d)
 }
+/** Street address plus the city, unless the address already names it. */
+export const addressOf = (street?: string, city?: string) => [street, city && !(street ?? '').toLowerCase().includes(city.toLowerCase()) ? city : ''].filter(Boolean).join(', ')
+/** "1 day", "2 days". */
+export const nDays = (n: number) => `${n} day${n === 1 ? '' : 's'}`
 export function daysBetween(a: string, b: string): number {
   return Math.round((new Date(b + 'T00:00:00').getTime() - new Date(a + 'T00:00:00').getTime()) / 86400000)
 }

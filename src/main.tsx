@@ -4,11 +4,14 @@ import './index.css'
 import App from './App'
 import { ErrorBoundary } from './ErrorBoundary'
 import { requestPersistence } from './lib/db'
-import { startSyncLoop, captureRef } from './lib/sync'
+import { startSyncLoop, captureRef, captureShare } from './lib/sync'
 import { startTranslator } from './i18n'
 import { refreshUsers, startIdleWatch } from './lib/auth'
+import { applyTheme } from './theme'
 
+applyTheme()
 captureRef()
+captureShare()
 void requestPersistence()
 startSyncLoop()
 void refreshUsers()

@@ -102,8 +102,8 @@ export async function invoiceHtml(v: Voucher): Promise<string> {
     </table></div></div>`
     : `<div style="padding:12px 8px"><p>Amount: <b class="grand">${money(v.amount)}</b> by ${esc(v.mode)}${v.ref ? ' · ' + esc(v.ref) : ''}${v.chequeDate ? ' · cheque date ' + fmtDate(v.chequeDate) : ''}</p>
       ${IN ? `<p><b>${esc(amountInWords(v.amount))}</b></p>` : ''}${v.notes ? `<p>${esc(v.notes)}</p>` : ''}</div>`}
-  <div class="row" style="border-top:1px solid #333"><div class="muted">${esc(biz.terms)}</div>
-    ${US ? '<div style="flex:.6;text-align:right"><div class="sign"></div>Thank you for your business</div>' : `<div style="flex:.6;text-align:right">For <b>${esc(biz.name)}</b><div class="sign"></div>Authorised signatory</div>`}</div>
+  <div class="row" style="border-top:1px solid #333"><div class="muted">${esc(US && v.type !== 'sale' && v.type !== 'sale_return' ? '' : biz.terms)}</div>
+    ${US ? (v.type === 'sale' || v.type === 'sale_return' ? '<div style="flex:.6;text-align:right"><div class="sign"></div>Thank you for your business</div>' : '<div style="flex:.6"></div>') : `<div style="flex:.6;text-align:right">For <b>${esc(biz.name)}</b><div class="sign"></div>Authorised signatory</div>`}</div>
   </div></body></html>`
 }
 

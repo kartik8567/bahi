@@ -108,6 +108,8 @@ npm run test:saas   # subscriptions: trial, plans, expiry lock, payments, webhoo
 npm run test:sync   # sync server: access, all tables, conflicts, append-only audit, bad input, paging (needs the server running)
 ```
 
+`npm test` also covers the US daily-work features on the US sample business (`tests/intake.test.ts`, `tests/ops.test.ts`): reading a customer's message into an order, the collections ladder and credit hold, receiving against a purchase order and vendor credits, cost-change pricing, deliveries and their credit memos, shelf counts, and lot trace. See [docs/US-EDITION.md](docs/US-EDITION.md).
+
 The bill-maths test runs 5,000 random bills and checks that CGST/SGST on the bill, in the HSN table and in the e-invoice file agree to the paisa.
 
 ## Safeguards worth knowing

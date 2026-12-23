@@ -1,16 +1,21 @@
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveRecord, uid } from '../lib/db'
-import { fmtDate, money, STATES, sym, validGstin } from '../lib/format'
-import { region } from '../lib/region'
-import { useBalances, useBusiness, useParties } from '../lib/hooks'
+import { fmtDate, money, nDays, STATES, sym, validGstin } from '../lib/format'
+import { payModeLabel, region } from '../lib/region'
+import { useBalances, useBusiness, useItems, useParties } from '../lib/hooks'
+import { account, rowFor, statementHtml, logFollowUp } from '../lib/collect'
+import { setAgreedPrice } from '../lib/pricing'
+import { poIsOpen } from '../lib/purchasing'
+import { printHtml } from '../lib/print'
+import { History, LogContact } from './Collect'
 import { openBills, postPartyOpening, VT } from '../lib/post'
 import { canMessage, whatsappLink } from '../lib/print'
-import type { Business, Party, PartyType } from '../lib/types'
+import type { Business, Item, Party, PartyType } from '../lib/types'
 import { audit, can } from '../lib/auth'
 import { US_STATES, fmtPhoneUS, validZip } from '../lib/us'
 import { EXEMPT_KINDS } from '../lib/ustax'
-import { Empty, Field, Icon, Missing, Modal, PageHead, Stat, Tabs, go, numIn, toast } from '../ui'
+import { Empty, Field, Icon, Missing, Modal, PageHead, Picker, Stat, Tabs, go, numIn, toast } from '../ui'
 
 type PartyEditorProps = { party?: Party; initialName?: string; defaultType?: PartyType; onClose: (p?: Party) => void }
 /** Waits for the shop settings first: the default state and credit days come from them and are only read once. */
@@ -89,6 +94,8 @@ function PartyEditorForm({ party, initialName = '', defaultType = 'customer', on
             <option value="wholesale">Wholesale rate</option><option value="retail">Retail rate</option>
           </select>
         </Field>
+        {p.type !== 'customer' && <Field label="Delivers in (days)" hint="From order to delivery. Times your reorders."><input type="number" min="0" value={p.leadDays || ''} placeholder="3" onChange={e => set({ leadDays: numIn(e.target.value) || undefined })} /></Field>}
+        {p.type !== 'customer' && <Field label={`Minimum order (${sym()})`} hint="0 = none"><input type="number" min="0" value={p.minOrder || ''} onChange={e => set({ minOrder: numIn(e.target.value) || undefined })} /></Field>}
         <Field label={`Opening balance (${sym()})`} hint="+ they owe you · − you owe them"><input type="number" disabled={!terms} value={p.openingBalance || ''} onChange={e => set({ openingBalance: numIn(e.target.value) })} /></Field>
         <Field label="Notes" span={4}><input value={p.notes} onChange={e => set({ notes: e.target.value })} /></Field>
       </div>
@@ -151,6 +158,41 @@ export function PartiesPage() {
   )
 }
 
+/** Prices agreed with one customer. They beat the price list and the last price paid. */
+function SpecialPrices({ party }: { party: Party }) {
+  const items = useItems()
+  const edit = can('credit_terms')
+  const rows = Object.entries(party.prices ?? {}).map(([itemId, price]) => ({ it: items.find(i => i.id === itemId), price })).filter((r): r is { it: Item; price: number } => !!r.it)
+    .sort((a, b) => a.it.name.localeCompare(b.it.name))
+  const list = (it: Item) => (party.priceTier === 'retail' ? it.saleRate : it.wholesaleRate)
+  async function put(it: Item, v: number) {
+    try { await setAgreedPrice(party.id, it.id, v); toast(v > 0 ? `${it.name}: ${money(v)} for ${party.name}` : 'Removed') } catch (e) { toast((e as Error).message, 'bad') }
+  }
+  return (
+    <>
+      <p className="hint mb">Prices agreed with this customer. They are used on orders and invoices ahead of the price list, and move with the cost when you accept a price change.</p>
+      {edit && <div className="mb"><Picker items={items.filter(i => !i.service && !party.prices?.[i.id])} label={i => `${i.name} ${i.company} ${i.sku}`} placeholder="Add an item with an agreed price…" onPick={it => put(it, list(it))}
+        render={i => <div className="opt"><span>{i.name}<small> {i.company}</small></span><small>{money(list(i))}</small></div>} /></div>}
+      {rows.length === 0 ? <Empty title="No special prices yet"><p>This customer pays the {party.priceTier === 'retail' ? 'retail' : 'wholesale'} price list.</p></Empty> : (
+        <div className="card table-wrap"><table className="list">
+          <thead><tr><th className="l">Item</th><th className="r">Price list</th><th className="r">Agreed price</th>{can('see_costs') && <th className="r hide-sm">Margin</th>}<th className="r"></th></tr></thead>
+          <tbody>{rows.map(({ it, price }) => (
+            <tr key={it.id}>
+              <td className="l"><a href={'#/item/' + it.id}><b>{it.name}</b></a></td>
+              <td className="r num muted">{money(list(it))}</td>
+              <td className="r">{edit
+                ? <input className="qty-in" type="number" step="any" min="0" defaultValue={price} key={price} aria-label={'Agreed price of ' + it.name} onBlur={e => { const v = numIn(e.target.value); if (v !== price) void put(it, v) }} />
+                : <b className="num">{money(price)}</b>}</td>
+              {can('see_costs') && <td className={'r num hide-sm ' + (price <= it.purchaseRate ? 'bad-t' : '')}>{price > 0 ? Math.round(((price - it.purchaseRate) / price) * 1000) / 10 + '%' : ''}</td>}
+              <td className="r">{edit && <button className="btn icon ghost" aria-label={'Remove the agreed price of ' + it.name} onClick={() => put(it, 0)}><Icon name="x" size={16} /></button>}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  )
+}
+
 export function PartyDetail({ id }: { id: string }) {
   const found = useLiveQuery(async () => (await db.parties.get(id)) ?? null, [id])
   const party = found ?? undefined
@@ -158,17 +200,28 @@ export function PartyDetail({ id }: { id: string }) {
   const entries = useLiveQuery(() => db.entries.where('partyId').equals(id).sortBy('date'), [id]) ?? []
   const vouchers = useLiveQuery(() => db.vouchers.where('partyId').equals(id).reverse().sortBy('date'), [id]) ?? []
   const [editing, setEditing] = useState(false)
-  const [tab, setTab] = useState<'ledger' | 'bills' | 'docs'>('bills')
+  const [tab, setTab] = useState<'ledger' | 'bills' | 'docs' | 'prices' | 'follow'>('bills')
+  const [logging, setLogging] = useState(false)
+  const follow = useLiveQuery(() => db.followups.where('partyId').equals(id).toArray(), [id]) ?? []
+  const buying = useLiveQuery(async () => ({
+    pos: (await db.pos.where('partyId').equals(id).toArray()).filter(poIsOpen),
+    claims: (await db.claims.where('partyId').equals(id).toArray()).filter(c => !c.deleted && c.status === 'open'),
+  }), [id])
   const { bills, advance } = useMemo(() => openBills(entries, party?.creditDays ?? 30), [entries, party?.creditDays])
   if (found === null) return <Missing what="party" />
   if (!party) return <div className="loading"><span className="spinner" aria-hidden /> Loading…</div>
   const balance = entries.reduce((a, e) => a + e.amount, 0)
   const overdue = bills.filter(b => b.overdueDays > 0)
   const overdueAmt = overdue.reduce((a, b) => a + b.open, 0)
+  const isCustomer = party.type !== 'supplier'
+  const acct = account(entries, party.creditDays)
+  const row = rowFor(party, acct, follow, biz)
+  const nPrices = Object.keys(party.prices ?? {}).length
+  const statement = () => { printHtml(statementHtml(biz, party, acct)); void logFollowUp(party, 'statement', 'Statement printed') }
   let running = 0
 
   const reminder = `${region().freeRate ? 'Hi' : 'Namaste'} ${party.name},\n\nThis is a gentle reminder from ${biz?.name ?? 'us'}. Your outstanding balance is ${money(balance)}` +
-    (overdue.length ? `, of which ${money(overdueAmt)} is overdue:\n` + overdue.slice(0, 8).map(b => `• ${b.no} dated ${fmtDate(b.date)}: ${money(b.open)} (${b.overdueDays} days overdue)`).join('\n') : '.') +
+    (overdue.length ? `, of which ${money(overdueAmt)} is overdue:\n` + overdue.slice(0, 8).map(b => `• ${b.no} dated ${fmtDate(b.date)}: ${money(b.open)} (${nDays(b.overdueDays)} overdue)`).join('\n') : '.') +
     `\n\nPlease arrange the payment at the earliest.${biz?.bankDetails ? '\n' + biz.bankDetails : ''}\n\nThank you.`
 
   return (
@@ -179,15 +232,25 @@ export function PartyDetail({ id }: { id: string }) {
           {can('parties') && <button className="btn" onClick={() => setEditing(true)}><Icon name="edit" /> Edit</button>}
           {canMessage(party) && balance > 0 && <a className="btn" href={whatsappLink(party.phone, reminder, { email: party.email, subject: `Account reminder from ${biz?.name ?? ''}` })} target="_blank" rel="noreferrer"><Icon name="share" /> Send reminder</a>}
           {party.type !== 'supplier'
-            ? <>{can('money_in') && <button className="btn" onClick={() => go(`new/receipt?party=${id}`)}>Receive payment</button>}{can('sell') && <button className="btn primary" onClick={() => go(`new/sale?party=${id}`)}>New sale</button>}</>
-            : <>{can('money_out') && <button className="btn" onClick={() => go(`new/payment?party=${id}`)}>Pay supplier</button>}{can('buy') && <button className="btn primary" onClick={() => go(`new/purchase?party=${id}`)}>New purchase</button>}</>}
+            ? <>{(can('orders') || can('sell')) && <button className="btn" onClick={() => go(`intake?party=${id}`)}><Icon name="msg" /> Read a text order</button>}{can('money_in') && <button className="btn" onClick={() => go(`new/receipt?party=${id}`)}>Receive payment</button>}{can('sell') && <button className="btn primary" onClick={() => go(`new/sale?party=${id}`)}>New sale</button>}</>
+            : <>{can('buy') && <button className="btn" onClick={() => go(`po/new?party=${id}`)}><Icon name="clip" /> Purchase order</button>}{can('money_out') && <button className="btn" onClick={() => go(`new/payment?party=${id}`)}>Pay supplier</button>}{can('buy') && <button className="btn primary" onClick={() => go(`new/purchase?party=${id}`)}>New purchase</button>}</>}
         </>} />
       <div className="stats">
         <Stat label={balance >= 0 ? 'They owe you' : 'You owe them'} value={money(Math.abs(balance))} tone={balance > 0 ? 'warn' : undefined} />
-        <Stat label="Overdue" value={money(overdueAmt)} tone={overdueAmt > 0 ? 'bad' : 'good'} sub={overdue.length ? `${overdue.length} bills past ${party.creditDays} days` : 'Nothing overdue'} />
+        <Stat label="Overdue" value={money(overdueAmt)} tone={overdueAmt > 0 ? 'bad' : 'good'} sub={overdue.length ? `${overdue.length} ${overdue.length === 1 ? 'bill' : 'bills'} past ${nDays(party.creditDays)}` : 'Nothing overdue'} />
         <Stat meter={party.creditLimit ? { value: Math.max(balance, 0), max: party.creditLimit } : undefined} tone={party.creditLimit && balance > party.creditLimit ? 'bad' : party.creditLimit && balance > party.creditLimit * 0.8 ? 'warn' : undefined} label="Credit limit" value={party.creditLimit ? money(party.creditLimit) : 'No limit'} sub={party.creditLimit ? `${Math.round((Math.max(balance, 0) / party.creditLimit) * 100)}% used` : `${party.creditDays} days credit`} />
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[['bills', 'Open bills'], ['ledger', 'Ledger'], ['docs', 'All documents']]} />
+      {isCustomer && row.hold.held && <div className="banner bad"><Icon name="lock" /> On credit hold. {row.hold.why}. New invoices need payment or a manager.</div>}
+      {isCustomer && !row.hold.held && (row.todo === 'broken' || row.todo === 'do' || row.todo === 'promised') && <div className={'banner ' + (row.todo === 'promised' ? 'info' : 'warn')}><Icon name="wallet" /> {row.line}</div>}
+      {!isCustomer && buying && (buying.pos.length > 0 || buying.claims.length > 0) && (
+        <div className="chips mb">
+          {buying.pos.map(p => <a key={p.id} className="chip-btn" href={'#/po/' + p.id}>{p.no} · expected {fmtDate(p.expected)}</a>)}
+          {buying.claims.length > 0 && <a className="chip-btn" href="#/restock?tab=claims">They owe you {money(buying.claims.reduce((a, c) => a + c.amount, 0))} in credits</a>}
+        </div>
+      )}
+      <Tabs value={tab} onChange={setTab} tabs={isCustomer
+        ? [['bills', 'Open bills'], ['ledger', 'Ledger'], ['docs', 'All documents'], ['prices', 'Special prices' + (nPrices ? ` (${nPrices})` : '')], ['follow', 'Follow-ups' + (follow.length ? ` (${follow.length})` : '')]]
+        : [['bills', 'Open bills'], ['ledger', 'Ledger'], ['docs', 'All documents']]} />
       {tab === 'bills' && (bills.length === 0 ? <Empty title="No open bills">{advance !== 0 && <p>Advance / unadjusted: {money(Math.abs(advance))}</p>}</Empty> : (
         <div className="card table-wrap"><table className="list">
           <thead><tr><th className="l">Bill</th><th className="l">Date</th><th className="l">Due</th><th className="r">Bill amount</th><th className="r">Open</th><th className="r">Overdue</th></tr></thead>
@@ -195,7 +258,7 @@ export function PartyDetail({ id }: { id: string }) {
             <tr key={b.voucherId} className={b.voucherId.startsWith('open:') ? '' : 'click'} onClick={() => !b.voucherId.startsWith('open:') && go('voucher/' + b.voucherId)}>
               <td className="l mono">{b.no}</td><td className="l">{fmtDate(b.date === '2000-01-01' ? '' : b.date)}</td><td className="l">{b.date === '2000-01-01' ? '' : fmtDate(b.due)}</td>
               <td className="r num">{money(Math.abs(b.amount))}</td><td className="r num"><b>{money(Math.abs(b.open))}</b></td>
-              <td className={'r ' + (b.overdueDays > 30 ? 'bad-t' : b.overdueDays > 0 ? 'warn-t' : 'muted')}>{b.overdueDays ? b.overdueDays + ' days' : 'Not due'}</td>
+              <td className={'r ' + (b.overdueDays > 30 ? 'bad-t' : b.overdueDays > 0 ? 'warn-t' : 'muted')}>{b.overdueDays ? nDays(b.overdueDays) : 'Not due'}</td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -217,6 +280,12 @@ export function PartyDetail({ id }: { id: string }) {
         </table></div>
       )}
       {tab === 'docs' && <VoucherTable vouchers={vouchers} />}
+      {tab === 'prices' && <SpecialPrices party={party} />}
+      {tab === 'follow' && <>
+        <div className="row gap mb mt">{(can('money_in') || can('sell')) && <button className="btn" onClick={() => setLogging(true)}><Icon name="phone" /> Log a call or a promise</button>}</div>
+        <History row={row} onStatement={statement} />
+      </>}
+      {logging && <LogContact row={row} onClose={() => setLogging(false)} />}
       {editing && <PartyEditor party={party} onClose={() => setEditing(false)} />}
     </div>
   )
@@ -229,8 +298,8 @@ export function VoucherTable({ vouchers }: { vouchers: import('../lib/types').Vo
       <thead><tr><th className="l">Date</th><th className="l">Type</th><th className="l">No.</th><th className="l">Party</th><th className="l hide-sm">Mode</th><th className="r">Amount</th></tr></thead>
       <tbody>{vouchers.map(v => (
         <tr key={v.id} className={'click' + (v.status === 'cancelled' ? ' cancelled' : '')} onClick={() => go('voucher/' + v.id)}>
-          <td className="l">{fmtDate(v.date)}</td><td className="l"><span className={'tag t-' + v.type}>{VT[v.type].label}</span>{v.channel === 'b2c' && v.type === 'sale' && <span className="tag">B2C</span>}</td>
-          <td className="l mono">{v.no}</td><td className="l">{v.partyName || v.category}</td><td className="l hide-sm">{v.paid || v.amount ? v.mode : 'credit'}</td>
+          <td className="l">{fmtDate(v.date)}</td><td className="l"><span className={'tag t-' + v.type}>{VT[v.type].label}</span>{v.channel === 'b2c' && v.type === 'sale' && <span className="tag">{region().freeRate ? 'Counter' : 'B2C'}</span>}</td>
+          <td className="l mono">{v.no}</td><td className="l">{v.partyName || v.category}</td><td className="l hide-sm">{v.type === 'adjust' ? '' : v.paid || v.amount ? (region().freeRate ? payModeLabel(v.mode) : v.mode) : (region().freeRate ? 'On account' : 'credit')}</td>
           <td className="r num">{v.status === 'cancelled' ? 'Cancelled' : money(v.lines.length ? v.totals.total : v.amount)}</td>
         </tr>
       ))}</tbody>

@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Meter } from './charts'
 import { fmtExpiry, parseExpiry } from './lib/format'
+import { fileToJpeg } from './lib/photo'
 import { region } from './lib/region'
 
 // ---------- tiny hash router ----------
@@ -50,8 +51,17 @@ const P: Record<string, string> = {
   globe: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10',
   refill: 'M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5',
   check: 'M20 6 9 17l-5-5',
+  sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10M12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
+  moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
+  panel: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M9 3v18',
   bank: 'M3 21h18M5 21V10M9 21V10M15 21V10M19 21V10M2 10l10-7 10 7',
   more: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2',
+  camera: 'M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8',
+  truck: 'M1 5h13v11H1zM14 9h4l4 4v3h-8zM5.5 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4M18.5 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4',
+  tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8M7 7h.01',
+  list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+  msg: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  trace: 'M12 3v4M12 17v4M5 12H3M21 12h-2M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M12 7a5 5 0 0 1 5 5M7 12a5 5 0 0 0 5 5',
 }
 export function Icon({ name, size = 18 }: { name: keyof typeof P | string; size?: number }) {
   return (
@@ -232,7 +242,35 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
   )
 }
 
+/** Take a photo with the phone (or pick a picture); it is shrunk before it is kept. */
+export function PhotoInput({ value, onChange, label = 'Add a photo' }: { value: string; onChange: (v: string) => void; label?: string }) {
+  const ref = useRef<HTMLInputElement>(null)
+  return (
+    <div className="photo-in">
+      {value
+        ? <><img src={value} alt="Attached" /><button type="button" className="btn sm ghost" onClick={() => onChange('')}>Remove photo</button></>
+        : <button type="button" className="btn sm" onClick={() => ref.current?.click()}><Icon name="camera" size={15} /> {label}</button>}
+      <input ref={ref} type="file" accept="image/*" capture="environment" hidden
+        onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { onChange(await fileToJpeg(f)) } catch (err) { toast((err as Error).message, 'bad') } }} />
+    </div>
+  )
+}
+
 export const numIn = (v: string) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0 }
+
+/**
+ * A typed number that shows exactly what was typed while the field has focus. Without this, "12." or "0.5" lose the
+ * decimal point as they are typed, and a value that is saved before it is shown again can drop a digit.
+ * zero: show 0 instead of an empty field. empty: report an empty field as null instead of 0.
+ */
+export function NumInput({ value, onChange, zero, empty, ...rest }: { value: number | null; onChange: (n: number | null) => void; zero?: boolean; empty?: boolean } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const [text, setText] = useState<string | null>(null)
+  const shown = text ?? (value === null || (value === 0 && !zero) ? '' : String(value))
+  return <input inputMode="decimal" {...rest} value={shown}
+    onFocus={e => { setText(shown); e.target.select() }}
+    onChange={e => { const t = e.target.value.replace(/[^0-9.]/g, ''); setText(t); onChange(t === '' ? (empty ? null : 0) : numIn(t)) }}
+    onBlur={() => setText(null)} />
+}
 
 /** Tax rate picker: the country's usual rates, or a free number where rates vary by place (US sales tax). */
 export function TaxRate({ value, onChange, className }: { value: number; onChange: (n: number) => void; className?: string }) {

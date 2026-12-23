@@ -132,7 +132,7 @@ function Outstanding() {
         <Stat label="1–30 days overdue" value={money(tot[1])} tone={tot[1] ? 'warn' : undefined} />
         <Stat label="Over 30 days overdue" value={money(tot[2] + tot[3] + tot[4])} tone={tot[2] + tot[3] + tot[4] ? 'bad' : undefined} />
       </div>
-      {list.length > 0 && <div className="card pad-lg"><SplitBar parts={[{ label: 'Not yet due', value: tot[0], tone: 'good' }, { label: '1–30 days', value: tot[1], tone: 'warn' }, { label: '31–60', value: tot[2], tone: 'bad' }, { label: '61–90', value: tot[3], tone: 'bad' }, { label: '90+', value: tot[4], tone: 'bad' }]} /></div>}
+      {list.length > 0 && <div className="card pad-lg"><SplitBar parts={[{ label: 'Not yet due', value: tot[0], tone: 'good' }, { label: '1–30 days', value: tot[1], tone: 'warn' }, { label: '31–60', value: tot[2], tone: 'serious' }, { label: '61–90', value: tot[3], tone: 'bad' }, { label: '90+', value: tot[4], tone: 'bad' }]} /></div>}
       {list.length === 0 ? <Empty title="All settled" /> : (
         <div className="card table-wrap"><table className="list">
           <thead><tr><th className="l">Party</th><th className="r">Not due</th><th className="r">1–30</th><th className="r">31–60</th><th className="r">61–90</th><th className="r">90+</th><th className="r">Total</th></tr></thead>

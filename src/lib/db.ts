@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type {
-  AuditRow, BalRow, Employee, Order, Route, Visit, Batch, Business, Entry, Item, Meta, Move, OutboxRow, Party, Punch, Shift, StockRow, SyncTable, TimeOff, User, Voucher,
+  AuditRow, BalRow, Claim, Count, Delivery, Employee, FollowUp, Order, PurchaseOrder, Route, Visit, Batch, Business, Entry, Item, Meta, Move, OutboxRow, Party, Punch, Shift, StockRow, SyncTable, TimeOff, User, Voucher,
 } from './types'
 
 export class BahiDB extends Dexie {
@@ -24,6 +24,11 @@ export class BahiDB extends Dexie {
   shifts!: Table<Shift, string>
   punches!: Table<Punch, string>
   timeoff!: Table<TimeOff, string>
+  pos!: Table<PurchaseOrder, string>
+  claims!: Table<Claim, string>
+  followups!: Table<FollowUp, string>
+  deliveries!: Table<Delivery, string>
+  counts!: Table<Count, string>
 
   constructor() {
     super('bahi')
@@ -46,12 +51,14 @@ export class BahiDB extends Dexie {
     this.version(3).stores({ routes: 'id, name', orders: 'id, no, date, status, partyId, routeId, salesmanId', visits: 'id, date, salesmanId, partyId, routeId' })
     // v4: team (people, time clock, schedule, time off)
     this.version(4).stores({ employees: 'id, name', shifts: 'id, date, employeeId', punches: 'id, date, employeeId, in', timeoff: 'id, employeeId, from' })
+    // v5: purchase orders, supplier credits owed, collection follow-ups, deliveries, stock counts
+    this.version(5).stores({ pos: 'id, no, status, partyId, date', claims: 'id, status, partyId, billId', followups: 'id, partyId, at, kind', deliveries: 'id, voucherId, date, partyId', counts: 'id, date, status' })
   }
 }
 
 export const db = new BahiDB()
 
-export const SYNC_TABLES: SyncTable[] = ['business', 'items', 'batches', 'parties', 'vouchers', 'users', 'audit', 'routes', 'orders', 'visits', 'employees', 'shifts', 'punches', 'timeoff']
+export const SYNC_TABLES: SyncTable[] = ['business', 'items', 'batches', 'parties', 'vouchers', 'users', 'audit', 'routes', 'orders', 'visits', 'employees', 'shifts', 'punches', 'timeoff', 'pos', 'claims', 'followups', 'deliveries', 'counts']
 
 export async function getMeta<T>(key: string, fallback: T): Promise<T> {
   const row = await db.meta.get(key)

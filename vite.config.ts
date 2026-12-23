@@ -14,8 +14,8 @@ export default defineConfig({
         name: 'Bahi: stock, billing & khata',
         short_name: 'Bahi',
         description: 'Offline-first inventory, GST billing and payment tracking for wholesalers and distributors.',
-        theme_color: '#0f6b4c',
-        background_color: '#f5f6f3',
+        theme_color: '#020817',
+        background_color: '#020817',
         display: 'standalone',
         start_url: '/',
         icons: [
@@ -24,7 +24,10 @@ export default defineConfig({
           { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
           { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        // Android: "Share" a customer's message to Bahi and it opens in the order reader
+        share_target: { action: '/', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
         shortcuts: [
+          { name: 'Read a text order', url: '/#/intake' },
           { name: 'New sale', url: '/#/new/sale' },
           { name: 'Payment in', url: '/#/new/receipt' },
         ],
